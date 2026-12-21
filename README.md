@@ -3,9 +3,11 @@
 Kettu 插件：在 Kettu 里**搜索、浏览、读取 OpenViking 记忆**，并能在输入框用 `@` 搜一条记忆附给当前 Agent。
 非官方第三方插件，与 OpenViking / 火山引擎无关，只调用它的 HTTP API，**只读**（不写 OV）。
 
+**🎉 已在 Kettu Marketplace 上架**：`@mlosun/openviking-memory`，当前公开版本 `0.1.0`（审核已通过）。
+
 ## 安装与设置
 
-1. Kettu 市场 › 添加 › **From a folder on this computer** › **Plugin folder** → 选本目录
+1. Kettu 里的市场 › 发现 › 搜「OpenViking 记忆」→ 安装（开发时改代码则用：市场 › 添加 › **From a folder on this computer** › **Plugin folder** → 选本目录）
 2. 插件页设置（都保存后生效）：
    - **OpenViking 地址**（必填）：填 `http://127.0.0.1:1933`，然后**按回车或点输入框外**保存
      （Kettu 对这类设置没有保存按钮，是失焦保存；`network.custom` 也只授权**你保存过的** url 设置，
@@ -14,7 +16,8 @@ Kettu 插件：在 Kettu 里**搜索、浏览、读取 OpenViking 记忆**，并
    - **记忆树根目录**（三档）：默认 `我的记忆（viking://~/memories）`；可选 `个人区（viking://~/）` 或 `整个 OpenViking（viking://）`
    - **@ 引用范围**：同一套三档 —— 默认也是 `我的记忆（viking://~/memories）`；可选 `个人区（viking://~/）` 或 `整个 OpenViking（viking://）`
 
-改完代码在市场里点「从文件夹重载」。
+插件安装与市场机制见 Kettu 文档：<https://www.kettu.sh/zh-CN/docs/plugins/>
+从文件夹安装的插件，改完代码在市场里点「从文件夹重载」即可。
 
 ## 你的 key 怎么被对待
 
