@@ -1,0 +1,114 @@
+# OpenViking 记忆插件 · 设计
+
+## 为什么
+
+OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这条之前记过，帮我找出来」的时候。这个插件在 Kettu 里
+提供 OpenViking 记忆的**只读搜索、阅读与总览**，并让输入框 `@` 能直接把一条记忆附给当前 agent。
+
+## 数据与接口
+
+插件自己连 OpenViking 的 HTTP API（默认 `http://127.0.0.1:1933`），`Authorization: Bearer <key>`：
+
+- `POST /api/v1/search/find`，body `{ query, limit, context_type? }` →
+  `result.memories / resources / skills`，每条 `{ context_type, uri, level, score, abstract, tags }`
+  （`query` 为空会 400，所以必须先有搜索词）
+- `GET /api/v1/content/read?uri=…` → `result` 是这条内容的 Markdown 全文
+- `GET /api/v1/stats/memories` → `result.{ total_memories, by_category, hotness_distribution, staleness }`
+
+设置四项：
+
+- `url`（`url` 类型，必填，**不写 default**——Kettu 的 `network.custom` 只授权用户亲手保存过的 url 设置，写默认值会被误以为已就绪）
+- `key`（`secret`，必填，存系统钥匙串，不回显、不写 `storage`、不进日志 / 错误文案）
+- `treeRoot`（select，默认 `viking://~/memories`）：记忆树根目录
+- `mentionScope`（select，默认 `viking://~/memories`）：`@` 引用范围
+
+后两者共用同一套三档：`viking://`（整个 OpenViking）/ `viking://~/`（个人区）/ `viking://~/memories`（我的记忆）。
+权限只要 `network.custom`（只放行设置里填的那个源）与 `prompt.attach`（`@` 提及）。
+
+## 界面
+
+入口只有侧边面板 `search`（form，`pane: true`，标题「OpenViking 记忆」）；插件自己的页面不放入口视图（只留设置与「出现在哪」）。
+
+1. **搜索表单**：侧边面板 `search`（form，`pane: true`，标题「OpenViking 记忆」）唯一入口；
+   关键词（文本，必填）+ 范围（choice：全部 / 记忆 / 资源 / 技能，默认全部，就是 OV `search/find` 的 `context_type`）；
+   提交按钮「搜索」；底部按钮「总览」（`chart`）与「记忆树」（`folder`）。
+   `view.action`：空关键词回 `先输入关键词`；成功回 `open: results` + `params: { q, scope }`
+2. **搜索结果**（`results`，list）：调 `/search/find`，最多 20 行，按 记忆 → 资源 → 技能 的顺序合并：
+   记忆与资源的 `.abstract.md` / `.overview.md` 目录摘要跳过（技能保留）；标题：记忆取 `abstract` 一级标题、
+   跳过 Summary 这类通用标题，否则文件名（去 `.md`）；资源/技能取摘要首行；副标题（摘要余下部分，最长 200 字）、
+   徽标（记忆 / 资源 / 技能 + `memory_type` 中文类别如「实体」「偏好」「事件」「案例」）、
+   行末 = 相似度（`0.77`）；点一行进详情。没结果 → 空状态「没找到相关记忆」；出错 → 空状态 + 下面那句错误文案
+3. **记忆详情**（`memory`，detail）：`/content/read` 的 Markdown 全文放 `body`（截断到 2 万字），
+   `fields` 列 URI（等宽）、类型、类别、相似度、tags；Kettu 自带返回箭头
+4. **记忆总览**（`overview`，list）：`/stats/memories` → 单行层级列表 + 十格条形图：
+   顶层「记忆总数」（图标 + 行末数字）；分组行「分类分布」「冷热分布」「长期未访问」（带图标、无数字）；
+   子项**单行**：`\u3000\u3000├ 事件`（最后一项 `└`），计数放徽标（`tone: 'neutral'`），行末右对齐条形图 + 百分比
+   （`██████░░░░  59%`，十格 + 空格 + 百分比补到 4 位）；分类按数量降序；顶层叶子「最老记忆」（行末 `x 天前`）。
+   没有悬停说明、没有解释段落；Kettu 插件视图没有图表组件（详情正文的 mermaid/svg 会渲染成图片、不能悬停），
+   百分比相对各自分组总数（分类/未访问 → 记忆总数，冷热 → 三者之和）。
+   热度分 = 访问次数（log 过 sigmoid）× 时间衰减（半衰期 7 天），<0.2 冷、>0.6 热；长期未访问按 `updated_at` 超过 7/30 天算；最老按 `created_at`
+5. **记忆树**（`tree`，list）：`GET /api/v1/fs/ls?uri=…&limit=200` 从设置 `treeRoot` 选的那层开始
+   （`treeRoot` 三档：`viking://` 整个 / `viking://~/` 个人区 / `viking://~/memories` 我的记忆（默认），`treeRootSetting` 校验非法值退回默认）逐层浏览（不分页）：
+   目录行 → `tree`；文件行 → `memory`；`scope` 显示 `viking://` + 路径最后 3 段；文件行末显示大小（B/KB/MB）；
+   没有可点的面包屑（Kettu 顶栏 scope 不可点，也不画祖先行），回上层用 Kettu 自带返回箭头。
+   uri 超过 200 字参数上限时改为短 id `node`：`tree:<hex>` 存 storage（保留最近 100 条，`pruneTreeRefs`），
+   `tree` 与 `memory` 的 `view.data` 都支持 `params.node` 解析（`uriFromParams`）；失效的 node 给「记录已过期，请重新打开记忆树」
+6. **详情**（`memory`，detail）：支持搜索结果短 id（`params.id`）与记忆树 uri（`params.uri`）；记忆树条目标题取正文
+   一级标题（`# …`），没有就用文件名（去 `.md`）；读全文后把开头
+   YAML frontmatter 拆出来压平成字段（嵌套用点号，如 `generated_by.component`；最多 20 项），正文只留 Markdown；
+   含 NUL 字节的二进制文件拒绝展示（`这个文件不是文本，读不了`）
+7. **`@` 提及搜记忆**（`mentions` 源 `memories`，需 `prompt.attach`）：
+   - `mention.search`：范围由设置 `mentionScope` 决定，与记忆树根目录 `treeRoot` 共用同一套三档（`viking://` / `viking://~/` / `viking://~/memories`，默认 `viking://~/memories`）：
+     `viking://~/memories` → 带 `target_uri`，只搜我的记忆；
+     `viking://~/` → 带 `target_uri`，搜个人区（含项目记忆/技能/私有资源）；
+     `viking://` → 不带 `target_uri`，搜整个 OpenViking；后两档会把资源/技能结果也映射进菜单；
+     `limit: 8`、2.5 秒超时；跳过 `.abstract.md` / `.overview.md`（技能保留），按分数从高到低取 8 条；
+     标题：记忆/资源 = 文件名去 `.md`，技能 = `skills/<name>` 的 name；副标题直接显示条目在 OV 里的路径
+     （`displayPath`：只去掉 `viking://`，用户目录 `user/<id>/` 缩写成 `~/`、其余从 `/` 开头，并解码；
+     如 `~/memories/entities/工具/kettu.md`、`~/peers/cnb.cool-mlosun-self-obsidian/memories/events/2026/12/20/x.md`、
+     `/resources/openviking/docs/zh/about.md`；技能只显示目录 `~/skills/<name>/`）；行末 = 相似度；
+     结果用短 id（`ov1`…`ov8`）存进 `storage`（`mention:*`，每次先清旧键），因为 OV 的 uri 可能超过菜单项的 128 字上限
+   - `mention.content`：按短 id 取回 uri → `/content/read` → `{ title, text }`（正文截断到 16,000 字），
+     5 秒内返回；找不到映射就说「这条记忆已过期，请重新 @ 搜索」
+8. **status 一行**：打开总览成功后 `status.set('记忆 7173 条')`（文案没变不重复调）
+
+相似度直接显示 OV `/search/find` 返回的 `score`（向量召回分；配置 rerank 时是 rerank 分），插件不计算。
+
+## 口径与文案
+
+- 错误文案（都不含 key 与响应体）：
+  - 没填 key → `还没填 OpenViking API key，请到插件设置里改`
+  - 地址没保存 / `network.custom` 没授权 → `先在插件设置里填好并保存 OpenViking 地址（如 http://127.0.0.1:1933）`
+  - 地址不是 http(s) → `OpenViking 地址填得不对，请到插件设置里改`
+  - 401 / 403 → `OpenViking key 不对或没权限，请到插件设置里改`
+  - 404 → `OpenViking 上没有这条内容`
+  - 其他非 2xx → `OpenViking 返回 HTTP <状态码>，稍后再试`
+  - 连不上 / 超时 → `连不上 OpenViking，检查地址和网络后重试`
+  - 响应看不懂 / 缺字段 → `OpenViking 返回的内容看不懂`
+  - 响应超过 Kettu 的 256 KB 上限 → 读全文时自动退回 `&limit=400` 行重试并注明；仍失败才报 `这条内容超过 256 KB 的读取上限，读不了`
+  - 空搜索词 → `先输入关键词`
+  - 短 id 查不到 → `这条结果已过期，请重新搜索` / `这条记忆已过期，请重新 @ 搜索`
+  - 记忆树的 node 失效 → `这个目录记录已过期，请重新打开记忆树`（目录）/ `这个文件的记录已过期，请重新打开记忆树`（详情）
+  - 二进制文件 → `这个文件不是文本，读不了`
+- `network.fetch` 超时：搜索 8 秒、`@` 搜索 2.5 秒、`@` 取正文 4.5 秒、读正文 8 秒、总览 8 秒
+- 列表只读，没有任何写操作；不做 `memoryBackend`、不做自动召回/捕获
+- 显示文案默认中文；`title` 用 `{ "zh-CN": …, "en": … }`
+
+## 平台约束（决定了上面的做法）
+
+- 沙盒只给全局 `kettu`，不能读 `~/.openviking/ovcli.conf` → 所以 url 与 key 由用户在插件设置里填一次
+- `params` 每个值 ≤ 200 字、最多 8 项；菜单项 id ≤ 128 字、标题 ≤ 200、副标题 ≤ 300、`end` ≤ 40
+- `@` 搜索 3 秒内不返回就跳过；`mention.content` 5 秒；详情 `body` ≤ 20,000 字；附件 `text` ≤ 16,000 字
+- `service` 请求都是 `network.fetch`（256KB 响应上限），响应用 `JSON.parse` 前先防非 JSON
+
+## 文件
+
+`plugin.json` · `sh.kettu/main.js` · `test/main.test.mjs` · `index.d.ts`（拷自 Kettu 0.1.86 `packages/plugin-api`，MIT）·
+`manifest.check.ts` · `tsconfig.json` · `package.json` · `LICENSE` · `assets/icon.png` · `README.md` · `docs/design.md` · `docs/demo/openviking-memory-demo.html`
+
+目录：`~/CNB/kettu-plugin-openviking-memory/`，不装 `node_modules`（`typecheck` 走 `npx --yes --package typescript tsc --noEmit`）。
+
+## 非官方声明
+
+非官方第三方插件，与 OpenViking / 火山引擎无关；仅调用其公开 HTTP API。
+图标 `assets/icon.png`（512×512 PNG）：OpenViking 仓库官方 logo SVG（`frontend/docs/docs/public/logo-dark.svg`）配官方深色底 `#07090D` 渲染，形状颜色未改。

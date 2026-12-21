@@ -1,0 +1,196 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "openviking-memory",
+  "displayName": "OpenViking 记忆",
+  "version": "0.1.0",
+  "description": "非官方插件：在 Kettu 里搜索、浏览 OpenViking 记忆并读取全文，也可在输入框 @ 提及把记忆交给 agent。",
+  "license": "MIT",
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "title": {
+        "zh-CN": "OpenViking 记忆",
+        "en": "OpenViking Memory"
+      },
+      "description": {
+        "zh-CN": "非官方插件：搜索、浏览 OpenViking 记忆与全文；输入框 @ 提及可把一条记忆附给 agent。",
+        "en": "Unofficial plugin: search and read OpenViking memories; mention one with @ to attach it to a message."
+      },
+      "script": "./sh.kettu/main.js",
+      "api": 1,
+      "permissions": [
+        "network.custom",
+        "prompt.attach"
+      ],
+      "settings": [
+        {
+          "key": "url",
+          "type": "url",
+          "title": {
+            "zh-CN": "OpenViking 地址",
+            "en": "OpenViking URL"
+          },
+          "description": {
+            "zh-CN": "OpenViking 服务地址，例如 http://127.0.0.1:1933。填完按回车或点输入框外即保存（Kettu 没有保存按钮）；保存后插件才会被允许连它。",
+            "en": "OpenViking server URL, e.g. http://127.0.0.1:1933. Press Enter or click outside the field to save (Kettu has no Save button); the plugin may only reach a saved URL."
+          },
+          "required": true
+        },
+        {
+          "key": "key",
+          "type": "secret",
+          "title": {
+            "zh-CN": "API Key",
+            "en": "API Key"
+          },
+          "description": {
+            "zh-CN": "OpenViking 的 api_key（ovcli.conf 里那把），只存在系统钥匙串里。",
+            "en": "The OpenViking api_key (the one in ovcli.conf), kept in the system key store."
+          },
+          "required": true
+        },
+        {
+          "key": "treeRoot",
+          "type": "select",
+          "title": {
+            "zh-CN": "记忆树根目录",
+            "en": "Memory tree root"
+          },
+          "description": {
+            "zh-CN": "记忆树从哪一层开始浏览（默认 我的记忆 viking://~/memories；与 @ 引用范围同一套三档）",
+            "en": "Where the memory tree starts (default: my memories, viking://~/memories; same three levels as @ mention scope)"
+          },
+          "default": "viking://~/memories",
+          "options": [
+            {
+              "value": "viking://",
+              "title": {
+                "zh-CN": "整个 OpenViking（viking://）",
+                "en": "Whole OpenViking (viking://)"
+              }
+            },
+            {
+              "value": "viking://~/",
+              "title": {
+                "zh-CN": "个人区（viking://~/）",
+                "en": "Personal area (viking://~/ )"
+              }
+            },
+            {
+              "value": "viking://~/memories",
+              "title": {
+                "zh-CN": "我的记忆（viking://~/memories）",
+                "en": "My memories (viking://~/memories)"
+              }
+            }
+          ]
+        },
+        {
+          "key": "mentionScope",
+          "type": "select",
+          "title": {
+            "zh-CN": "@ 引用范围",
+            "en": "@ mention scope"
+          },
+          "description": {
+            "zh-CN": "输入框 @ 搜索从哪一层搜（默认 我的记忆 viking://~/memories；与记忆树根目录同一套三档）",
+            "en": "Where @ searches from in the composer (default: my memories, viking://~/memories; same three levels as the tree root)"
+          },
+          "default": "viking://~/memories",
+          "options": [
+            {
+              "value": "viking://",
+              "title": {
+                "zh-CN": "整个 OpenViking（viking://）",
+                "en": "Whole OpenViking (viking://)"
+              }
+            },
+            {
+              "value": "viking://~/",
+              "title": {
+                "zh-CN": "个人区（viking://~/）",
+                "en": "Personal area (viking://~/ )"
+              }
+            },
+            {
+              "value": "viking://~/memories",
+              "title": {
+                "zh-CN": "我的记忆（viking://~/memories）",
+                "en": "My memories (viking://~/memories)"
+              }
+            }
+          ]
+        }
+      ],
+      "views": [
+        {
+          "id": "search",
+          "kind": "form",
+          "title": {
+            "zh-CN": "OpenViking 记忆",
+            "en": "OpenViking Memory"
+          },
+          "description": {
+            "zh-CN": "搜索并查看 OpenViking 记忆：关键词搜索、记忆树与总览",
+            "en": "Search and browse OpenViking memories: keyword search, memory tree and overview"
+          },
+          "icon": "search",
+          "pane": true
+        },
+        {
+          "id": "results",
+          "kind": "list",
+          "title": {
+            "zh-CN": "搜索结果",
+            "en": "Search results"
+          },
+          "icon": "list"
+        },
+        {
+          "id": "tree",
+          "kind": "list",
+          "title": {
+            "zh-CN": "记忆树",
+            "en": "Memory tree"
+          },
+          "description": {
+            "zh-CN": "按目录逐层浏览 OpenViking 记忆",
+            "en": "Browse OpenViking memories folder by folder"
+          },
+          "icon": "folder"
+        },
+        {
+          "id": "memory",
+          "kind": "detail",
+          "title": {
+            "zh-CN": "记忆详情",
+            "en": "Memory details"
+          }
+        },
+        {
+          "id": "overview",
+          "kind": "list",
+          "title": {
+            "zh-CN": "记忆总览",
+            "en": "Memory overview"
+          },
+          "icon": "chart",
+          "description": {
+            "zh-CN": "按条形图看记忆分类、热度与访问情况（悬停行有说明）",
+            "en": "Bar-chart view of memory categories, hotness and staleness (hover a row for notes)"
+          }
+        }
+      ],
+      "mentions": [
+        {
+          "id": "memories",
+          "title": {
+            "zh-CN": "OpenViking 记忆",
+            "en": "OpenViking memory"
+          },
+          "icon": "database"
+        }
+      ]
+    }
+  }
+}

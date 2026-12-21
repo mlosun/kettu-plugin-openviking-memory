@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenViking 记忆插件 · 界面草图</title>
+<style>
+  :root{
+    --bg:#15161a; --panel:#1c1e23; --card:#212429; --text:#e8e9ec; --text2:#a9adb5; --text3:#7d828a;
+    --line:rgba(255,255,255,.08); --hover:rgba(255,255,255,.05);
+    --accent:#5b8cff; --success:#39b57a; --warning:#e2a63b; --danger:#e0645a;
+    --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:32px 28px 64px;background:var(--bg);color:var(--text);
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+  h1{font-size:20px;font-weight:600;margin:0 0 6px}
+  h2{font-size:15px;font-weight:600;margin:0 0 4px}
+  h2 code,p code,td code,li code{font:12px var(--mono);background:rgba(255,255,255,.07);padding:1px 5px;border-radius:5px}
+  p{margin:0;color:var(--text2)}
+  .lead{max-width:880px;margin-bottom:28px}
+  .block{max-width:900px;margin:0 0 34px}
+  .where{font-size:12.5px;color:var(--text3);margin:0 0 12px}
+  .row2{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
+  .kpv{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;
+    display:flex;flex-direction:column;color:var(--text)}
+  .kpv.w360{width:360px;height:380px}
+  .kpv.w360.auto{height:auto}
+  .kpv-bar{display:flex;align-items:center;gap:6px;height:32px;padding:0 8px 0 14px;
+    border-bottom:1px solid var(--line);font-size:12.5px;color:var(--text3)}
+  .kpv-scope{flex:1;display:flex;align-items:center;overflow:hidden;white-space:nowrap}
+  .kpv-scope span+span::before{content:"·";margin:0 8px}
+  .kpv-btn{background:none;border:0;color:var(--text3);cursor:pointer;font:inherit;
+    display:inline-flex;align-items:center;gap:5px;padding:4px 6px;border-radius:6px}
+  .kpv-btn:hover{background:var(--hover);color:var(--text)}
+  .kpv-scroll{flex:1;min-height:0;overflow-y:auto}
+  .kpv-list{list-style:none;margin:0;padding:0}
+  .kpv-row{display:flex;align-items:stretch;border-bottom:1px solid var(--line)}
+  .kpv-row:last-child{border-bottom:0}
+  .kpv-row:hover{background:var(--hover)}
+  .kpv-row__main{flex:1;display:flex;gap:10px;align-items:flex-start;min-width:0;padding:10px 14px;
+    background:none;border:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+  .kpv-icon{flex:none;margin-top:2px;color:var(--text2);width:16px;height:16px}
+  .kpv-row__text{flex:1;display:flex;flex-direction:column;gap:1px;min-width:0}
+  .kpv-row__title{display:flex;align-items:center;gap:6px;font-size:13.5px;font-weight:500;line-height:20px}
+  .kpv-row__title>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kpv-row__sub{font-size:12.5px;line-height:18px;color:var(--text3);
+    display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .kpv-row__end{flex:none;align-self:center;font-size:13px;color:var(--text3);font-variant-numeric:tabular-nums}
+  .kpv-badge{font-size:11px;line-height:16px;padding:1px 6px;border-radius:999px;white-space:nowrap}
+  .kpv-badge.info{background:rgba(91,140,255,.16);color:#9db6ff}
+  .kpv-badge.neutral{background:rgba(255,255,255,.08);color:var(--text2)}
+  .kpv-badge.success{background:rgba(57,181,122,.16);color:var(--success)}
+  .kpv-foot{display:flex;flex-wrap:wrap;gap:8px;padding:12px 14px 16px;border-top:1px solid var(--line)}
+  .btn{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;
+    border:1px solid var(--line);background:var(--card);color:var(--text);font:13px/1.2 inherit;cursor:pointer}
+  .btn.primary{background:var(--accent);border-color:transparent;color:#fff}
+  /* form */
+  .kpv-form{padding:14px;display:flex;flex-direction:column;gap:12px}
+  .fld{display:flex;flex-direction:column;gap:5px}
+  .fld label{font-size:12px;color:var(--text3)}
+  .input{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;
+    font-size:13px;color:var(--text2)}
+  .input .ph{color:var(--text3)}
+  .fld .hint{font-size:11.5px;color:var(--text3)}
+  .kpv-form .btn{justify-content:center}
+  /* detail */
+  .kpv-detail{padding:16px 14px 8px;display:flex;flex-direction:column;gap:16px}
+  .kpv-detail__title{font-size:17px;font-weight:500;line-height:24px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .kpv-detail__sub{font-size:12.5px;color:var(--text3);word-break:break-all}
+  .kpv-facts{display:grid;grid-template-columns:minmax(70px,26%) minmax(0,1fr);gap:8px 16px;margin:0;font-size:13px;line-height:18px}
+  .kpv-facts dt{color:var(--text3)}
+  .kpv-facts dd{margin:0;word-break:break-all}
+  .kpv-facts dd.mono{font-family:var(--mono);font-size:11.5px}
+  .kpv-prose{font-size:13.5px;line-height:1.65;color:var(--text2);white-space:pre-wrap}
+  .kpv-prose b{color:var(--text)}
+  /* composer @ */
+  .composer{width:560px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:10px}
+  .composer__box{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:13.5px;min-height:64px;color:var(--text)}
+  .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;
+    background:rgba(91,140,255,.16);color:#9db6ff;font-size:12.5px;margin:0 2px}
+  .menu{width:420px;margin-top:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .menu__group{font-size:11.5px;color:var(--text3);padding:8px 12px 4px}
+  .menu__row{display:flex;gap:8px;padding:8px 12px;align-items:flex-start}
+  .menu__row.sel{background:rgba(91,140,255,.14)}
+  .menu__row .t{flex:1;min-width:0}
+  .menu__row .t b{display:block;font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .menu__row .t small{display:block;font-size:11.5px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .menu__row .e{font-size:11.5px;color:var(--text3);flex:none;padding-top:2px}
+  .msg{width:560px;margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+  .msg__user{font-size:13.5px}
+  .msg__att{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--card);border:1px solid var(--line);font-size:12px;color:var(--text2)}
+  .msg__att b{color:var(--text)}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+  th{color:var(--text3);font-weight:500}
+  td{color:var(--text2)}
+  td:first-child{color:var(--text)}
+  .note{font-size:12px;color:var(--text3);margin-top:8px}
+</style>
+</head>
+<body>
+
+<h1>OpenViking 记忆插件 · 界面草图</h1>
+<p class="lead">
+  全是<b>示意数据</b>。真实数据来自本机 OpenViking 的 <code>POST /api/v1/search/find</code>、<code>GET /api/v1/content/read</code>、
+  <code>GET /api/v1/stats/memories</code>；地址和 API key 在插件设置里填一次。只读，不写 OV。
+</p>
+
+<section class="block">
+  <h2>① 搜索表单（视图 <code>search</code>，<code>pane: true</code>，侧边面板）</h2>
+  <p class="where">入口：会话右侧面板的面板列表 →「插件」分组 →「OpenViking 记忆」。</p>
+  <div class="row2">
+    <div class="kpv w360">
+      <div class="kpv-bar"><div class="kpv-scope"><span>OpenViking 记忆</span><span>只读</span></div></div>
+      <div class="kpv-form">
+        <div class="fld">
+          <label>关键词</label>
+          <div class="input">Kettu 插件</div>
+          <div class="hint">必填</div>
+        </div>
+        <div class="fld">
+          <label>范围</label>
+          <div class="input">全部（记忆 / 资源 / 技能）</div>
+        </div>
+        <button class="btn primary">搜索</button>
+      </div>
+      <div class="kpv-foot"><button class="btn">总览</button><button class="btn">记忆树</button></div>
+    </div>
+  </div>
+  <p class="note">侧边面板标题就是「OpenViking 记忆」；插件自己的页面不再放入口视图。提交后在本面板内跳到结果；底部只有总览 / 记忆树两个按钮。</p>
+</section>
+
+<section class="block">
+  <h2>② 记忆树（视图 <code>tree</code>，表单底部「记忆树」按钮打开）</h2>
+  <p class="where">从设置 <code>树根目录</code> 选的那层开始（默认 <code>viking://~/memories</code> 我的记忆；下图是设为「整个 OpenViking」时的样子）逐层列目录（<code>GET /api/v1/fs/ls</code>，最多 200 条，不分页）；目录再进一层，文件点开详情。</p>
+  <div class="kpv w360 auto">
+    <div class="kpv-bar" style="padding-left:6px">
+      <button class="kpv-btn" title="返回">‹</button>
+      <div class="kpv-scope"><span>viking://</span><span>根目录</span></div>
+    </div>
+    <ul class="kpv-list">
+      <li class="kpv-row"><button class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span class="kpv-row__text">
+          <span class="kpv-row__title"><span>user</span></span>
+          <span class="kpv-row__sub">用户区：memories / skills / sessions / peers / resources …</span>
+        </span>
+      </button></li>
+      <li class="kpv-row"><button class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span class="kpv-row__text">
+          <span class="kpv-row__title"><span>resources</span></span>
+          <span class="kpv-row__sub">资料库目录汇集了多个与知识管理、AI 代理和运营评估相关的子目录。</span>
+        </span>
+      </button></li>
+      <li class="kpv-row"><button class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span class="kpv-row__text">
+          <span class="kpv-row__title"><span>system</span></span>
+          <span class="kpv-row__sub">系统目录</span>
+        </span>
+      </button></li>
+    </ul>
+  </div>
+  <p class="note">没有可点的面包屑（Kettu 顶栏 <code>scope</code> 文字不能点，也不另画祖先行），回上一层用 Kettu 自带的返回箭头；
+  顶栏显示 <code>viking://</code> + 路径最后 3 段。uri 超过 200 字参数上限时存短 id（<code>params.node</code> → storage <code>tree:&lt;hex&gt;</code>，保留最近 100 条）。</p>
+</section>
+
+<section class="block">
+  <h2>③ 搜索结果（视图 <code>results</code>，由表单提交后打开）</h2>
+  <p class="where">提交后 <code>view.action</code> 返回 <code>open: results, params: { q, scope }</code>，在本面板内跳转，左上返回箭头回到表单。</p>
+  <div class="kpv w360 auto">
+    <div class="kpv-bar" style="padding-left:6px">
+      <button class="kpv-btn" title="返回">‹</button>
+      <div class="kpv-scope"><span>「Kettu 插件」的结果</span><span>8 条</span></div>
+    </div>
+    <ul class="kpv-list">
+      <li class="kpv-row"><button class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h6"/></svg>
+        <span class="kpv-row__text">
+          <span class="kpv-row__title"><span>Kettu 插件开发与安装流程</span><span class="kpv-badge info">记忆</span><span class="kpv-badge neutral">事件</span></span>
+          <span class="kpv-row__sub">2026-12-20 从文件夹安装插件时遇到符号链接拒装，原因是 node_modules 里的链接；改用 npx 做类型检查…</span>
+        </span>
+        <span class="kpv-row__end">0.81</span>
+      </button></li>
+      <li class="kpv-row"><button class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h6"/></svg>
+        <span class="kpv-row__text">
+          <span class="kpv-row__title"><span>kettu-plugin-opencode-go-usage</span><span class="kpv-badge info">记忆</span><span class="kpv-badge neutral">实体</span></span>
+          <span class="kpv-row__sub">mlosun 的 Kettu 插件项目，用 API key 查询 OpenCode Go 用量，目录 ~/CNB/kettu-plugin-opencode-go-usage/。</span>
+        </span>
+        <span class="kpv-row__end">0.77</span>
+      </button></li>
+      <li class="kpv-row"><button class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 4h10l4 4v12H5z"/><path d="M9 12h6M9 16h4"/></svg>
+        <span class="kpv-row__text">
+          <span class="kpv-row__title"><span>Pi 扩展中文化指南</span><span class="kpv-badge info">资源</span></span>
+          <span class="kpv-row__sub">Fork 翻译与发布流程，含术语保留与回滚方法…</span>
+        </span>
+        <span class="kpv-row__end">0.63</span>
+      </button></li>
+    </ul>
+  </div>
+  <p class="note">没结果时显示空状态「没找到相关记忆」；出错时空状态标题「查不到结果」+ 一句错误文案（例：连不上 OpenViking，检查地址和网络后重试）。</p>
+</section>
+
+<section class="block">
+  <h2>④ 记忆详情（视图 <code>memory</code>，点结果某一行或记忆树的文件）</h2>
+  <p class="where">按短 id 读 <code>GET /api/v1/content/read?uri=…</code>，把 Markdown 全文放进 <code>body</code>。</p>
+  <div class="kpv w360 auto">
+    <div class="kpv-bar" style="padding-left:6px">
+      <button class="kpv-btn" title="返回">‹</button>
+      <div class="kpv-scope"><span>记忆详情</span></div>
+    </div>
+    <div class="kpv-detail">
+      <div>
+        <div class="kpv-detail__title">Kettu 插件开发与安装流程 <span class="kpv-badge info">记忆</span> <span class="kpv-badge neutral">事件</span></div>
+        <div class="kpv-detail__sub">viking://user/mlosun/peers/.../memories/events/kettu-plugin-flow</div>
+      </div>
+      <dl class="kpv-facts">
+        <dt>类型</dt><dd>memory</dd>
+        <dt>分类</dt><dd>事件（events）</dd>
+        <dt>相似度</dt><dd>0.81</dd>
+        <dt>URI</dt><dd class="mono">viking://user/mlosun/peers/.../memories/events/kettu-plugin-flow</dd>
+        <dt>tags</dt><dd>memory_type=events</dd>
+      </dl>
+      <div class="kpv-prose"><b>## Situation</b>
+- Kettu 从文件夹安装插件时，会遍历整个目录，遇到符号链接直接拒装
+<b>## Approach</b>
+- 插件目录不装 node_modules，类型检查用 npx --package typescript tsc --noEmit
+
+…（完整正文，超过 2 万字时截断并注明）</div>
+    </div>
+  </div>
+  <p class="note">正文以 YAML frontmatter 开头时（如技能的 <code>.abstract.md</code>）：frontmatter 拆成字段
+  （<code>directory</code>、<code>generated_by.component</code>、<code>freshness.total_entries</code>…嵌套用点号），正文只留 Markdown，不露出 <code>---</code>。</p>
+</section>
+
+<section class="block">
+  <h2>⑤ 记忆总览（视图 <code>overview</code>，表单底部「总览」按钮打开）</h2>
+  <p class="where">读 <code>GET /api/v1/stats/memories</code> → 单行层级列表 + 行末条形图；打开后 <code>status.set('记忆 7173 条')</code>。没有悬停说明和解释段落。</p>
+  <div class="kpv w360 auto">
+    <div class="kpv-bar" style="padding-left:6px">
+      <button class="kpv-btn" title="返回">‹</button>
+      <div class="kpv-scope"><span>记忆总览</span></div>
+    </div>
+    <ul class="kpv-list">
+      <li class="kpv-row"><div class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6"/></svg>
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>记忆总数</span></span></span>
+        <span class="kpv-row__end">7173</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l9 4.5v9L12 21l-9-4.5v-9z"/></svg>
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>分类分布</span></span></span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　├ 事件</span><span class="kpv-badge neutral">4262</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">██████░░░░  59%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　├ 案例</span><span class="kpv-badge neutral">1489</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">██░░░░░░░░  21%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　├ 实体</span><span class="kpv-badge neutral">831</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">█░░░░░░░░░  12%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　├ 偏好</span><span class="kpv-badge neutral">588</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">█░░░░░░░░░   8%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　└ 模式</span><span class="kpv-badge neutral">3</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">█░░░░░░░░░  &lt;1%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V6M4 20h16M8 17V9M12 17v-5M16 17v-8"/></svg>
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>冷热分布</span></span></span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　├ 冷</span><span class="kpv-badge neutral">5869</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">████████░░  82%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　├ 温</span><span class="kpv-badge neutral">1304</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">██░░░░░░░░  18%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　└ 热</span><span class="kpv-badge neutral">0</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">░░░░░░░░░░   0%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>长期未访问</span></span></span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　├ 超过 7 天</span><span class="kpv-badge neutral">6486</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">█████████░  90%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>　　└ 超过 30 天</span><span class="kpv-badge neutral">4477</span></span></span>
+        <span class="kpv-row__end" style="font-family:var(--mono)">██████░░░░  62%</span>
+      </div></li>
+      <li class="kpv-row"><div class="kpv-row__main">
+        <svg class="kpv-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/></svg>
+        <span class="kpv-row__text"><span class="kpv-row__title"><span>最老记忆</span></span></span>
+        <span class="kpv-row__end">99.8 天前</span>
+      </div></li>
+    </ul>
+  </div>
+  <p class="note">子项单行：全角缩进 + 树形连接符（最后一项 └）+ 计数徽标，行末右对齐条形图与百分比；没有悬停说明和解释段落。</p>
+</section>
+
+<section class="block">
+  <h2>⑥ <code>@</code> 提及搜记忆（<code>mentions</code> 源 <code>memories</code>，需 <code>prompt.attach</code>）</h2>
+  <p class="where">只搜<b>我的记忆</b>（<code>target_uri: viking://~/memories</code>，不含 peers 项目记忆 / 资源 / 技能）；跳过 <code>.abstract.md</code> / <code>.overview.md</code>；
+  标题 = 文件名去 <code>.md</code>；副标题直接显示路径（只去掉 <code>viking://</code>；<code>user/&lt;id&gt;/</code> 缩写成 <code>~/</code>，其余从根 <code>/</code> 开头；不翻译；如 <code>~/memories/entities/工具/kettu.md</code>、<code>/resources/openviking/docs/zh/about.md</code>、<code>~/skills/daily-report/</code>）；2.5 秒超时，最多 8 条按分数排；发送时读全文（最多 16,000 字）作附件。</p>
+  <div class="row2">
+    <div>
+      <div class="composer">
+        <div class="composer__box"><span class="chip">@ov1 kettu用量插件界面草图</span> 把这条附上，按里面的内容改</div>
+        <div class="menu">
+          <div class="menu__group">OpenViking 记忆</div>
+          <div class="menu__row sel">
+            <div class="t"><b>kettu用量插件界面草图</b><small>~/memories/cases/kettu用量插件界面草图.md</small></div>
+            <div class="e">0.81</div>
+          </div>
+          <div class="menu__row">
+            <div class="t"><b>kettu</b><small>~/memories/entities/工具/kettu.md</small></div>
+            <div class="e">0.77</div>
+          </div>
+          <div class="menu__row">
+            <div class="t"><b>Kettu 插件新点子脑暴请求</b><small>~/memories/events/2026/12/20/Kettu 插件新点子脑暴请求.md</small></div>
+            <div class="e">0.63</div>
+          </div>
+        </div>
+      </div>
+      <div class="msg">
+        <div class="msg__user"><span class="chip">@ov1 kettu用量插件界面草图</span> 把这条附上，按里面的内容改</div>
+        <div class="msg__att"><b>OpenViking 记忆 · kettu用量插件界面草图</b><br>（此条消息会带上这条记忆的全文，最多 16,000 字）</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="block">
+  <h2>这些分别放在哪</h2>
+  <table>
+    <thead><tr><th>内容</th><th>插件里的声明</th><th>入口</th></tr></thead>
+    <tbody>
+      <tr><td>侧边面板（表单，标题「OpenViking 记忆」）</td><td>视图 <code>search</code>（form，<code>pane: true</code>）</td><td>会话右侧面板 →「插件」分组</td></tr>
+      <tr><td>搜索结果 / 记忆树 / 详情 / 总览</td><td>视图 <code>results</code> / <code>tree</code> / <code>memory</code> / <code>overview</code></td><td>由表单提交、底部「总览」「记忆树」按钮、点行打开</td></tr>
+      <tr><td><code>@</code> 搜记忆</td><td>提及源 <code>memories</code></td><td>输入框打 <code>@</code> 后直接输入关键词</td></tr>
+      <tr><td>一行状态</td><td><code>status.set('记忆 7173 条')</code></td><td>插件名下面</td></tr>
+    </tbody>
+  </table>
+  <p class="note">权限：<code>network.custom</code>（只放行设置里填的 OV 地址）+ <code>prompt.attach</code>（<code>@</code> 提及）。设置：<code>url</code>（http://127.0.0.1:1933）、<code>key</code>（secret）、
+  <code>treeRoot</code>（默认 我的记忆 viking://~/memories）、<code>mentionScope</code>（默认 我的记忆 viking://~/memories）—— 后两者同一套三档：整个 OpenViking / 个人区 / 我的记忆。</p>
+</section>
+
+</body>
+</html>
