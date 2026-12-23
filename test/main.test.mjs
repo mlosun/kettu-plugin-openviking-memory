@@ -4,10 +4,10 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 
-function loadPlugin({ key = 'ov_key_test', url = 'http://127.0.0.1:1933', treeRoot = 'viking://~/memories', mentionScope = 'viking://~/memories', fetch = null } = {}) {
+function loadPlugin({ key = 'ov_key_test', url = 'http://127.0.0.1:1933', treeRoot = 'viking://~/memories', mentionScope = 'viking://~/memories', fetch = null, turns = [] } = {}) {
   const listeners = {}
   const calls = []
-  const state = { storage: new Map(), status: [], key, url, treeRoot, mentionScope, fetch }
+  const state = { storage: new Map(), status: [], key, url, treeRoot, mentionScope, fetch, turns }
   globalThis.kettu = {
     call: async (name, ...args) => {
       calls.push([name, ...args])
@@ -28,6 +28,9 @@ function loadPlugin({ key = 'ov_key_test', url = 'http://127.0.0.1:1933', treeRo
         return null
       }
       if (name === 'settings.secret') return args[0] === 'key' ? state.key : null
+      if (name === 'sessions.read') {
+        return { total: state.turns.length, turns: state.turns, moreBefore: null }
+      }
       if (name === 'network.fetch') {
         if (state.fetch) return state.fetch(args[0], args[1])
         throw new Error(`unexpected fetch ${args[0]}`)
@@ -57,6 +60,11 @@ function loadPlugin({ key = 'ov_key_test', url = 'http://127.0.0.1:1933', treeRo
 }
 
 const ok = (result) => ({ status: 200, headers: {}, body: JSON.stringify({ status: 'ok', result }) })
+
+const blockOf = (view, type) => (view.blocks ?? []).find((b) => b.type === type)
+const rowsOf = (view) => blockOf(view, 'list')?.rows ?? []
+const emptyOf = (view) => blockOf(view, 'empty')
+const tabsOf = (view) => (view.blocks ?? [])[0]?.actions ?? []
 
 const FIND = {
   memories: [
@@ -355,30 +363,36 @@ test('mentionItems：标题=文件名、副标题=相对目录、短 id 与分�
 
 // ---------- 表单与动作 ----------
 
-test('view.data：search 表单（关键词+范围），底部按钮只有总览与记忆树', async () => {
+test('view.data：search 页顶部是 活动 / 搜索 / 总览 / 记忆树 切换按钮，下面是搜索表单', async () => {
   const { emit } = loadPlugin()
   const form = await emit('view.data', { view: 'search', params: {}, locale: 'zh-CN' })
+  const body = blockOf(form, 'form')
   assert.deepEqual(
-    form.fields.map((f) => [f.key, f.type]),
+    body.fields.map((f) => [f.key, f.type]),
     [
       ['q', 'text'],
       ['scope', 'choice'],
     ],
   )
-  assert.equal(form.fields[0].required, true)
+  assert.equal(body.fields[0].required, true)
   assert.deepEqual(
-    form.fields[1].options.map((o) => o.value),
+    body.fields[1].options.map((o) => o.value),
     ['all', 'memory', 'resource', 'skill'],
   )
-  assert.equal(form.fields[1].value, 'all')
-  assert.equal(form.submit.id, 'search')
+  assert.equal(body.fields[1].value, 'all')
+  assert.equal(body.submit.id, 'search')
   assert.deepEqual(
-    form.actions.map((a) => [a.id, a.label]),
+    tabsOf(form).map((a) => [a.id, a.label, a.primary === true]),
     [
-      ['overview', '总览'],
-      ['tree', '记忆树'],
+      ['tab-activity', '活动', false],
+      ['tab-search', '搜索', true],
+      ['tab-overview', '总览', false],
+      ['tab-tree', '记忆树', false],
     ],
   )
+  assert.deepEqual(tabsOf(form)[0].open, { view: 'activity' })
+  assert.deepEqual(tabsOf(form)[2].open, { view: 'overview' })
+  assert.deepEqual(tabsOf(form)[3].open, { view: 'tree' })
   assert.equal(
     await emit('view.data', { view: 'search-page', params: {}, locale: 'zh-CN' }),
     undefined,
@@ -451,11 +465,11 @@ test('view.data results：调用 /search/find、存结果、出四行', async ()
     params: { q: 'Kettu', scope: 'all' },
     locale: 'zh-CN',
   })
-  assert.equal(out.rows.length, 4)
+  assert.equal(rowsOf(out).length, 4)
   assert.deepEqual(out.scope, ['搜索「Kettu」', '全部'])
-  assert.equal(out.rows[0].title, 'Kettu 插件开发与安装流程')
-  assert.equal(out.rows[0].end, '0.81')
-  assert.deepEqual(out.rows[0].actions[0].open, { view: 'memory', params: { id: 'r1' } })
+  assert.equal(rowsOf(out)[0].title, 'Kettu 插件开发与安装流程')
+  assert.equal(rowsOf(out)[0].end, '0.81')
+  assert.deepEqual(rowsOf(out)[0].actions[0].open, { view: 'memory', params: { id: 'r1' } })
   assert.equal(state.storage.get('results').length, 4)
 
   const fetchCall = calls.find(([n]) => n === 'network.fetch')
@@ -476,8 +490,8 @@ test('view.data results：范围决定 context_type，空关键词不联网', as
     params: { q: '  ', scope: 'all' },
     locale: 'zh-CN',
   })
-  assert.deepEqual(empty.rows, [])
-  assert.equal(empty.empty.title, '先输入关键词')
+  assert.deepEqual(rowsOf(empty), [])
+  assert.equal(emptyOf(empty).title, '先输入关键词')
   assert.equal(calls.filter(([n]) => n === 'network.fetch').length, 0)
 
   const memory = await emit('view.data', {
@@ -497,8 +511,8 @@ test('view.data results：没结果给空状态；出错给错误文案', async 
     params: { q: '不存在的东西', scope: 'all' },
     locale: 'zh-CN',
   })
-  assert.deepEqual(empty.rows, [])
-  assert.deepEqual(empty.empty, { title: '没找到相关记忆', description: '换个关键词或范围试试' })
+  assert.deepEqual(rowsOf(empty), [])
+  assert.deepEqual(emptyOf(empty), { type: 'empty', title: '没找到相关记忆', description: '换个关键词或范围试试' })
 
   const cases = [
     [{ status: 401, headers: {}, body: '{"error":"ov_key_test"}' }, 'ov_key_test', 'OpenViking key 不对或没权限，请到插件设置里改'],
@@ -521,10 +535,10 @@ test('view.data results：没结果给空状态；出错给错误文案', async 
       params: { q: 'Kettu', scope: 'all' },
       locale: 'zh-CN',
     })
-    assert.deepEqual(out.rows, [])
-    assert.equal(out.empty.title, '查不到结果')
-    assert.equal(out.empty.description, message)
-    assert.equal(out.empty.description.includes('ov_key_test'), false)
+    assert.deepEqual(rowsOf(out), [])
+    assert.equal(emptyOf(out).title, '查不到结果')
+    assert.equal(emptyOf(out).description, message)
+    assert.equal(emptyOf(out).description.includes('ov_key_test'), false)
     assert.equal(JSON.stringify([...state.storage]).includes('ov_key_test'), false)
   }
 })
@@ -536,8 +550,8 @@ test('view.data results：OV 报 400 当作没结果', async () => {
     params: { q: 'Kettu', scope: 'all' },
     locale: 'zh-CN',
   })
-  assert.deepEqual(out.rows, [])
-  assert.deepEqual(out.empty, { title: '没找到相关记忆', description: '换个关键词或范围试试' })
+  assert.deepEqual(rowsOf(out), [])
+  assert.deepEqual(emptyOf(out), { type: 'empty', title: '没找到相关记忆', description: '换个关键词或范围试试' })
 })
 
 test('view.data results：断网、地址配错、自定义地址去尾斜杠', async () => {
@@ -551,7 +565,7 @@ test('view.data results：断网、地址配错、自定义地址去尾斜杠', 
     params: { q: 'Kettu', scope: 'all' },
     locale: 'zh-CN',
   })
-  assert.equal(down.empty.description, '连不上 OpenViking，检查地址和网络后重试')
+  assert.equal(emptyOf(down).description, '连不上 OpenViking，检查地址和网络后重试')
 
   const badUrl = loadPlugin({ url: 'ftp://example.com', fetch: () => ok(FIND) })
   const bad = await badUrl.emit('view.data', {
@@ -559,7 +573,7 @@ test('view.data results：断网、地址配错、自定义地址去尾斜杠', 
     params: { q: 'Kettu', scope: 'all' },
     locale: 'zh-CN',
   })
-  assert.equal(bad.empty.description, 'OpenViking 地址填得不对，请到插件设置里改')
+  assert.equal(emptyOf(bad).description, 'OpenViking 地址填得不对，请到插件设置里改')
 
   const notSaved = loadPlugin({
     fetch: () => {
@@ -574,7 +588,7 @@ test('view.data results：断网、地址配错、自定义地址去尾斜杠', 
     locale: 'zh-CN',
   })
   assert.equal(
-    unsaved.empty.description,
+    emptyOf(unsaved).description,
     '先在插件设置里填好并保存 OpenViking 地址（如 http://127.0.0.1:1933）',
   )
 
@@ -592,7 +606,7 @@ test('view.data memory：读全文、出字段与正文，超长截断', async (
   const body = '# Kettu 插件开发与安装流程\n正文 **加粗**'
   const longBody = '字'.repeat(25_000)
   let content = body
-  const { state, calls, emit } = loadPlugin({
+  const { calls, emit } = loadPlugin({
     fetch: (url) =>
       url.endsWith('/api/v1/search/find')
         ? ok(FIND)
@@ -682,8 +696,8 @@ test('view.data tree：从 viking:// 根列目录、目录再进、文件进详�
   })
   const root = await emit('view.data', { view: 'tree', params: {}, locale: 'zh-CN' })
   assert.deepEqual(root.scope, ['viking://', '根目录'])
-  assert.equal(root.rows.length, 3)
-  const [dir, , file] = root.rows
+  assert.equal(rowsOf(root).length, 3)
+  const [dir, , file] = rowsOf(root)
   assert.equal(dir.title, 'cases')
   assert.equal(dir.icon, 'folder')
   assert.equal(dir.subtitle, '本目录为案例库 第二行')
@@ -716,13 +730,13 @@ test('view.data tree：从 viking:// 根列目录、目录再进、文件进详�
     locale: 'zh-CN',
   })
   assert.deepEqual(sub.scope, ['viking://', 'memories', 'events', '2026'])
-  assert.deepEqual(sub.rows, [])
-  assert.equal(sub.empty.title, '这个目录里没有内容')
+  assert.deepEqual(rowsOf(sub), [])
+  assert.equal(emptyOf(sub).title, '这个目录里没有内容')
 
   const failed = loadPlugin({ fetch: () => ({ status: 401, headers: {}, body: '' }) })
   const denied = await failed.emit('view.data', { view: 'tree', params: {}, locale: 'zh-CN' })
-  assert.deepEqual(denied.rows, [])
-  assert.equal(denied.empty.description, 'OpenViking key 不对或没权限，请到插件设置里改')
+  assert.deepEqual(rowsOf(denied), [])
+  assert.equal(emptyOf(denied).description, 'OpenViking key 不对或没权限，请到插件设置里改')
 })
 
 test('view.data tree：超长 uri（>200 字）改存短 id，memory 视图也能按 node 打开', async () => {
@@ -731,7 +745,7 @@ test('view.data tree：超长 uri（>200 字）改存短 id，memory 视图也�
     fetch: (url) => (url.includes('/content/read') ? ok('# 长文\n正文') : ok([{ uri: longUri, isDir: false, size: 10, abstract: '' }])),
   })
   const tree = await emit('view.data', { view: 'tree', params: {}, locale: 'zh-CN' })
-  assert.deepEqual(tree.rows[0].actions[0].open, { view: 'memory', params: { node: 'abcd1234' } })
+  assert.deepEqual(rowsOf(tree)[0].actions[0].open, { view: 'memory', params: { node: 'abcd1234' } })
   assert.equal(state.storage.get('tree:abcd1234'), longUri)
 
   const view = await emit('view.data', {
@@ -816,13 +830,13 @@ test('view.data overview：层级列表 + 行末条形图，设 status 行（同
   const { state, emit } = loadPlugin({ fetch: () => ok(STATS) })
   const view = await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
   assert.deepEqual(view.scope, ['记忆总览'])
-  assert.equal(view.rows.length, 15)
-  assert.equal(view.rows[0].title, '记忆总数')
-  assert.equal(view.rows[0].end, '7173')
-  assert.equal(view.rows[1].title, '分类分布')
-  assert.equal(view.rows[2].title, '　　├ 事件')
-  assert.equal(view.rows[2].end, '██████░░░░  59%')
-  assert.deepEqual(view.rows[2].badges, [{ text: '4262', tone: 'neutral' }])
+  assert.equal(rowsOf(view).length, 15)
+  assert.equal(rowsOf(view)[0].title, '记忆总数')
+  assert.equal(rowsOf(view)[0].end, '7173')
+  assert.equal(rowsOf(view)[1].title, '分类分布')
+  assert.equal(rowsOf(view)[2].title, '　　├ 事件')
+  assert.equal(rowsOf(view)[2].end, '██████░░░░  59%')
+  assert.deepEqual(rowsOf(view)[2].badges, [{ text: '4262', tone: 'neutral' }])
   assert.equal(view.body, undefined)
   assert.equal(view.fields, undefined)
   assert.deepEqual(state.status, ['记忆 7173 条'])
@@ -833,8 +847,9 @@ test('view.data overview：层级列表 + 行末条形图，设 status 行（同
 test('view.data overview：接口出错给空状态和文案', async () => {
   const { emit } = loadPlugin({ fetch: () => ({ status: 401, headers: {}, body: '' }) })
   const view = await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
-  assert.deepEqual(view.rows, [])
-  assert.deepEqual(view.empty, {
+  assert.deepEqual(rowsOf(view), [])
+  assert.deepEqual(emptyOf(view), {
+    type: 'empty',
     title: '查不到总览',
     description: 'OpenViking key 不对或没权限，请到插件设置里改',
   })
@@ -1123,8 +1138,9 @@ test('view.data：失效的 node 短 id 给明确提示（树 / 详情）', asyn
     params: { node: 'deadbeef' },
     locale: 'zh-CN',
   })
-  assert.deepEqual(tree.rows, [])
-  assert.deepEqual(tree.empty, {
+  assert.deepEqual(rowsOf(tree), [])
+  assert.deepEqual(emptyOf(tree), {
+    type: 'empty',
     title: '这个目录记录已过期',
     description: '请重新打开记忆树',
   })
@@ -1153,8 +1169,9 @@ test('plugin.json 与脚本对得上', async () => {
   assert.equal(manifest.$schema, 'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json')
   assert.equal(manifest.displayName, 'OpenViking 记忆')
   assert.equal(ext.api, 1)
+  assert.equal(ext.kettu, '>=0.1.98')
   assert.equal(ext.script, './sh.kettu/main.js')
-  assert.deepEqual(ext.permissions, ['network.custom', 'prompt.attach'])
+  assert.deepEqual(ext.permissions, ['network.custom', 'prompt.attach', 'sessions.summary', 'sessions.content'])
   const settings = Object.fromEntries(ext.settings.map((s) => [s.key, s]))
   assert.equal(settings.url.type, 'url')
   assert.equal(settings.url.required, true)
@@ -1177,16 +1194,509 @@ test('plugin.json 与脚本对得上', async () => {
   assert.deepEqual(
     ext.views.map((v) => [v.id, v.kind, v.pane === true, v.page === true]),
     [
-      ['search', 'form', true, false],
-      ['results', 'list', false, false],
-      ['tree', 'list', false, false],
+      ['search', 'page', false, false],
+      ['results', 'page', false, false],
+      ['tree', 'page', false, false],
       ['memory', 'detail', false, false],
-      ['overview', 'list', false, false],
+      ['overview', 'page', false, false],
+      ['activity', 'page', true, false],
+      ['activity-detail', 'detail', false, false],
     ],
   )
-  assert.equal(ext.views[0].title['zh-CN'], 'OpenViking 记忆')
+  assert.equal(ext.views.filter((v) => v.pane === true).length, 1)
+  assert.equal(ext.views.find((v) => v.id === 'activity').title['zh-CN'], 'OpenViking 记忆')
+  assert.equal(ext.views.find((v) => v.id === 'search').title['zh-CN'], '搜索')
+  assert.equal(ext.views.find((v) => v.id === 'overview').title['zh-CN'], '总览')
   assert.equal(ext.views.filter((v) => v.page === true).length, 0)
   assert.deepEqual(ext.mentions.map((m) => [m.id, m.icon]), [['memories', 'database']])
   assert.equal(ext.tools, undefined)
   assert.equal(ext.actions, undefined)
+})
+
+// ---------- 本会话活动 ----------
+
+const OV_ACTIVITY_SESSION = 'pi-test-0001'
+const ACTIVITY_SESSION = {
+  id: '11111111-2222-4333-8444-555555555555',
+  title: '测试会话',
+  project: '/tmp',
+  agent: 'pi',
+  state: 'ready',
+  doing: null,
+  parentId: null,
+  createdAt: Date.parse('2026-12-23T06:00:00Z'),
+  updatedAt: Date.parse('2026-12-23T06:50:00Z'),
+  archived: false,
+}
+const toolCall = (id, title, input, output = '') => ({
+  id,
+  title,
+  kind: 'other',
+  status: 'completed',
+  input: JSON.stringify(input),
+  inputChars: 0,
+  output,
+  outputChars: 0,
+})
+const ACTIVITY_TURNS = [
+  {
+    number: 1,
+    agent: 'pi',
+    user: '查一下记忆',
+    assistant: '好',
+    tools: [
+      toolCall('t:call_ov1', 'openviking_search', { query: 'Kettu 插件' }, 'Found 2 item(s):\n- [memory 87%] viking://user/mlosun/memories/entities/kettu.md'),
+      toolCall('t:call_ov2', 'openviking_read', { uri: 'viking://user/mlosun/memories/entities/kettu.md' }, '# Kettu'),
+    ],
+  },
+  {
+    number: 2,
+    agent: 'pi',
+    user: '记一下',
+    assistant: '好',
+    tools: [
+      toolCall('t:call_ov3', 'openviking_edit', {
+        uri: 'viking://user/mlosun/memories/entities/kettu.md',
+        old_string: '旧内容',
+        new_string: '新内容',
+      }, 'Edited'),
+    ],
+  },
+]
+const ACTIVITY_DIFF = '--- a\n+++ b\n@@ -0,0 +1,1 @@\n+新内容'
+
+function activityFetch({ content = '# 读到的记忆\n\n正文' } = {}) {
+  return (url, init) => {
+    const path = url.replace('http://127.0.0.1:1933', '')
+    if (path === '/api/v1/sessions') {
+      return ok([
+        {
+          session_id: OV_ACTIVITY_SESSION,
+          uri: `viking://user/mlosun/sessions/${OV_ACTIVITY_SESSION}`,
+          mod_time: '2026-12-23T08:00:00Z',
+        },
+      ])
+    }
+    if (path === '/api/v1/sessions/history') {
+      const body = JSON.parse(init.body)
+      const found = body.query === '查一下记忆'
+      return ok({ text: found ? 'Search "查一下记忆": 1 matching line in 1 item' : `Search "${body.query}": No match` })
+    }
+    if (path.startsWith('/api/v1/snapshot/log?')) {
+      return ok([
+        {
+          oid: 'c0ffee0000000000000000000000000000000001',
+          parents: ['c0ffee0000000000000000000000000000000000'],
+          committer: { time_seconds: 1798008588 },
+          message: `Update experience memories from session commit viking://user/mlosun/sessions/${OV_ACTIVITY_SESSION}/history/archive_001`,
+        },
+      ])
+    }
+    if (path.startsWith('/api/v1/snapshot/diff-paths?')) {
+      return ok({
+        changes: [
+          { uri: 'viking://user/mlosun/memories/experiences/新经验.md', change_type: 'added' },
+          { uri: 'viking://user/mlosun/memories/experiences/改旧.md', change_type: 'modified' },
+          { uri: 'viking://user/mlosun/memories/experiences/删掉.md', change_type: 'deleted' },
+        ],
+      })
+    }
+    if (path.startsWith('/api/v1/snapshot/diff?')) return ok({ diff_text: ACTIVITY_DIFF })
+    if (path.startsWith('/api/v1/content/read?')) return ok(content)
+    throw new Error(`unexpected fetch ${path}`)
+  }
+}
+
+test('ovToolAction：只认 OpenViking 工具名（含 mcp__ 前缀）', () => {
+  const { plugin } = loadPlugin()
+  const { ovToolAction } = plugin.__internals
+  assert.equal(ovToolAction('openviking_read'), 'read')
+  assert.equal(ovToolAction('mcp__openviking__search'), 'search')
+  assert.equal(ovToolAction('bash'), null)
+  assert.equal(ovToolAction('openviking_read() { :; }; echo skip'), null)
+})
+
+test('toolActivityItems：读 / 查 / 改 / 写 / 记 / 删 各自的条目与字段', () => {
+  const { plugin } = loadPlugin()
+  const { toolActivityItems } = plugin.__internals
+  const items = (call) => toolActivityItems(call, 3)
+  const uris = toolActivityItems(
+    toolCall('t:1', 'openviking_read', { uris: ['viking://user/mlosun/memories/entities/a.md', 'viking://user/mlosun/memories/events/b.md'] }),
+    3,
+  )
+  assert.deepEqual(uris.map((i) => [i.kind, i.title, i.turn]), [
+    ['read', 'a', 3],
+    ['read', 'b', 3],
+  ])
+  const search = items(toolCall('t:2', 'openviking_search', { query: 'Kettu 插件' }, '- [memory 87%] viking://user/mlosun/memories/entities/kettu.md'))[0]
+  assert.equal(search.kind, 'query')
+  assert.equal(search.label, '搜索「Kettu 插件」')
+  assert.deepEqual(search.hits, ['viking://user/mlosun/memories/entities/kettu.md'])
+  const list = items(toolCall('t:3', 'openviking_list', { uri: 'viking://user/mlosun/memories/entities' }))[0]
+  assert.equal(list.kind, 'query')
+  assert.equal(list.label, '列目录 ~/memories/entities')
+  const edit = items(toolCall('t:4', 'openviking_edit', { uri: 'viking://user/mlosun/memories/cases/x.md', old_string: '旧', new_string: '新' }))[0]
+  assert.deepEqual([edit.kind, edit.oldText, edit.newText, edit.tool], ['edit', '旧', '新', 'openviking_edit'])
+  assert.equal(items(toolCall('t:5', 'openviking_write', { uri: 'viking://user/mlosun/memories/cases/y.md', mode: 'create', content: 'c' }))[0].kind, 'add')
+  assert.equal(items(toolCall('t:6', 'openviking_write', { uri: 'viking://user/mlosun/memories/cases/y.md', mode: 'append', content: 'c' }))[0].kind, 'edit')
+  const remember = items(toolCall('t:7', 'openviking_remember', { messages: [{ role: 'user', content: '第一行结论\n细节' }] }))[0]
+  assert.deepEqual([remember.kind, remember.label], ['add', '第一行结论'])
+  const forget = items(toolCall('t:8', 'openviking_forget', { uri: 'viking://user/mlosun/memories/cases/z.md' }))[0]
+  assert.deepEqual([forget.kind, forget.title], ['del', 'z'])
+  assert.deepEqual(items({ ...toolCall('t:9', 'openviking_read', { uri: 'viking://x/a.md' }), status: 'failed' }), [])
+  assert.deepEqual(items(toolCall('t:10', 'openviking_health', {})), [])
+  assert.deepEqual(items(toolCall('t:11', 'bash', { command: 'ls' })), [])
+})
+
+test('activityRowOf：徽标在最前（唯一徽标）、无图标；自动抽取给时间，工具调用给轮次', () => {
+  const { plugin } = loadPlugin()
+  const { activityRowOf, formatClock } = plugin.__internals
+  const readRow = activityRowOf(
+    { id: 'a1', kind: 'read', source: 'tool', tool: 'openviking_read', turn: 2, uri: 'viking://user/mlosun/memories/entities/kettu.md', title: 'kettu' },
+    'sess-1',
+  )
+  assert.deepEqual(readRow.badges, [{ text: '读取', tone: 'info' }])
+  assert.equal(readRow.icon, undefined)
+  assert.equal(readRow.title, 'kettu')
+  assert.equal(readRow.subtitle, 'openviking_read · 实体')
+  assert.equal(readRow.end, '第 2 轮')
+  assert.deepEqual(readRow.actions[0].open, { view: 'activity-detail', params: { s: 'sess-1', id: 'a1' } })
+  const queryRow = activityRowOf(
+    { id: 'a2', kind: 'query', source: 'tool', tool: 'openviking_search', turn: 1, label: '搜索「Kettu」', hits: ['viking://x'] },
+    'sess-1',
+  )
+  assert.equal(queryRow.subtitle, 'openviking_search · 命中 1 条')
+  const timeMs = new Date(2026, 11, 23, 14, 12).getTime()
+  const autoRow = activityRowOf(
+    { id: 'a3', kind: 'edit', source: 'auto', uri: 'viking://user/mlosun/memories/experiences/改旧.md', title: '改旧', timeMs },
+    'sess-1',
+  )
+  assert.deepEqual(autoRow.badges, [{ text: '修改', tone: 'warning' }])
+  assert.equal(autoRow.subtitle, '会话提交后自动抽取 · 经验')
+  assert.equal(autoRow.end, '14:12')
+  assert.equal(formatClock(timeMs), '14:12')
+})
+
+test('activity：没在会话侧边栏里打开时给提示，不报错', async () => {
+  const { emit } = loadPlugin()
+  const view = await emit('view.data', { view: 'activity', params: {}, locale: 'zh-CN' })
+  assert.deepEqual(rowsOf(view), [])
+  assert.equal(emptyOf(view).title, '请在会话侧边栏里打开')
+})
+
+test('activity：合并本会话工具调用与会话提交后自动抽取的变更', async () => {
+  const { emit, state } = loadPlugin({ turns: ACTIVITY_TURNS, fetch: activityFetch() })
+  const view = await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  assert.deepEqual(view.scope, ['本会话', '查询 1 / 读取 1 / 新增 1 / 修改 2 / 删除 1'])
+  assert.deepEqual(rowsOf(view).map((r) => r.badges[0].text), ['新增', '修改', '删除', '修改', '读取', '查询'])
+  assert.deepEqual(rowsOf(view).map((r) => r.id), ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'])
+  assert.equal(rowsOf(view)[0].subtitle, '会话提交后自动抽取 · 经验')
+  assert.equal(rowsOf(view)[0].end.length, 5)
+  assert.equal(rowsOf(view)[3].subtitle, 'openviking_edit · 实体')
+  assert.equal(rowsOf(view)[3].end, '第 2 轮')
+  assert.equal(rowsOf(view).filter((r) => r.icon !== undefined).length, 0)
+  const stored = state.storage.get('activity:current')
+  assert.equal(stored.sessionId, ACTIVITY_SESSION.id)
+  assert.equal(stored.items.length, 6)
+})
+
+test('activity-detail：自动抽取的变更给快照 diff；读取给全文；过期给提示', async () => {
+  const { emit } = loadPlugin({ turns: ACTIVITY_TURNS, fetch: activityFetch() })
+  await emit('view.data', { view: 'activity', params: {}, locale: 'zh-CN', context: { session: ACTIVITY_SESSION } })
+  const change = await emit('view.data', {
+    view: 'activity-detail',
+    params: { s: ACTIVITY_SESSION.id, id: 'a1' },
+    locale: 'zh-CN',
+  })
+  assert.equal(change.title, '新经验')
+  assert.deepEqual(change.badges, [{ text: '新增', tone: 'success' }])
+  assert.equal(change.fields.some((f) => f.label === '来源' && f.value === '会话提交后自动抽取'), true)
+  assert.equal(change.body.startsWith('```diff'), true)
+  assert.equal(change.body.includes('+新内容'), true)
+  const read = await emit('view.data', {
+    view: 'activity-detail',
+    params: { s: ACTIVITY_SESSION.id, id: 'a5' },
+    locale: 'zh-CN',
+  })
+  assert.equal(read.title, '读到的记忆')
+  assert.deepEqual(read.badges, [{ text: '读取', tone: 'info' }])
+  assert.equal(read.fields.some((f) => f.label === '调用' && f.value === 'openviking_read'), true)
+  assert.equal(read.body.includes('正文'), true)
+  await assert.rejects(
+    () => emit('view.data', { view: 'activity-detail', params: { s: ACTIVITY_SESSION.id, id: 'a99' }, locale: 'zh-CN' }),
+    /这条活动记录已过期，请重新打开本会话活动/,
+  )
+  await assert.rejects(
+    () => emit('view.data', { view: 'activity-detail', params: { s: 'other', id: 'a1' }, locale: 'zh-CN' }),
+    /这条活动记录已过期，请重新打开本会话活动/,
+  )
+})
+
+
+test('活动 / 搜索 / 总览 / 记忆树 顶部是同一组切换按钮，只有当前页那个是激活态（primary）', async () => {
+  const { emit } = loadPlugin({ turns: ACTIVITY_TURNS, fetch: activityFetch() })
+  const onClick = (view) => tabsOf(view).map((a) => [a.label, a.primary === true])
+  const activity = await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  assert.deepEqual(onClick(activity), [
+    ['活动', true],
+    ['搜索', false],
+    ['总览', false],
+    ['记忆树', false],
+  ])
+  const search = await emit('view.data', { view: 'search', params: {}, locale: 'zh-CN' })
+  assert.deepEqual(onClick(search), [
+    ['活动', false],
+    ['搜索', true],
+    ['总览', false],
+    ['记忆树', false],
+  ])
+  const overview = await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
+  assert.deepEqual(onClick(overview), [
+    ['活动', false],
+    ['搜索', false],
+    ['总览', true],
+    ['记忆树', false],
+  ])
+  const tree = await emit('view.data', { view: 'tree', params: {}, locale: 'zh-CN' })
+  assert.deepEqual(onClick(tree), [
+    ['活动', false],
+    ['搜索', false],
+    ['总览', false],
+    ['记忆树', true],
+  ])
+  const results = await emit('view.data', {
+    view: 'results',
+    params: { q: 'Kettu', scope: 'all' },
+    locale: 'zh-CN',
+  })
+  assert.deepEqual(onClick(results), [
+    ['活动', false],
+    ['搜索', true],
+    ['总览', false],
+    ['记忆树', false],
+  ])
+  for (const view of [activity, search, overview, tree, results]) {
+    assert.deepEqual(
+      tabsOf(view).map((a) => a.id),
+      ['tab-activity', 'tab-search', 'tab-overview', 'tab-tree'],
+    )
+  }
+})
+
+test('activity：快照日志分页取（每页 100 条），避开 Kettu 256 KB 响应上限', async () => {
+  const page0 = Array.from({ length: 100 }, (_, i) => ({
+    oid: String(i).padStart(40, '0'),
+    parents: [],
+    committer: { time_seconds: 1798008000 - i },
+    message: 'Update memories from session commit viking://user/mlosun/sessions/other',
+  }))
+  const page1 = [
+    {
+      oid: 'f'.repeat(40),
+      parents: ['a'.repeat(40)],
+      committer: { time_seconds: 1798007000 },
+      message: `Update experience memories from session commit viking://user/mlosun/sessions/${OV_ACTIVITY_SESSION}/history/archive_001`,
+    },
+  ]
+  const logUrls = []
+  const fetch = (url) => {
+    const path = url.replace('http://127.0.0.1:1933', '')
+    if (path === '/api/v1/sessions') {
+      return ok([
+        {
+          session_id: OV_ACTIVITY_SESSION,
+          uri: `viking://user/mlosun/sessions/${OV_ACTIVITY_SESSION}`,
+          mod_time: '2026-12-23T08:00:00Z',
+        },
+      ])
+    }
+    if (path === '/api/v1/sessions/history') {
+      return ok({ text: 'Search "x": 1 matching line in 1 item' })
+    }
+    if (path.startsWith('/api/v1/snapshot/log?')) {
+      logUrls.push(path)
+      return path.includes('offset=100') ? ok(page1) : ok(page0)
+    }
+    if (path.startsWith('/api/v1/snapshot/diff-paths?')) {
+      return ok({ changes: [{ uri: 'viking://user/mlosun/memories/experiences/旧改.md', change_type: 'modified' }] })
+    }
+    throw new Error(`unexpected fetch ${path}`)
+  }
+  const { emit } = loadPlugin({
+    turns: [{ number: 1, agent: 'pi', user: '查一下记忆', assistant: '', tools: [] }],
+    fetch,
+  })
+  const view = await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  assert.equal(logUrls.length, 2)
+  assert.equal(logUrls[0].includes('limit=100'), true)
+  assert.equal(logUrls[0].includes('offset=0'), true)
+  assert.equal(logUrls[1].includes('offset=100'), true)
+  assert.deepEqual(rowsOf(view).map((r) => [r.badges[0].text, r.title]), [['修改', '旧改']])
+})
+
+test('activity-detail：查询给命中清单，工具 edit 给前后 diff', async () => {
+  const { emit } = loadPlugin({ turns: ACTIVITY_TURNS, fetch: activityFetch() })
+  const view = await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  const rows = rowsOf(view)
+  const queryRow = rows.find((r) => r.badges[0].text === '查询')
+  const editRow = rows.find((r) => r.subtitle === 'openviking_edit · 实体')
+  const query = await emit('view.data', {
+    view: 'activity-detail',
+    params: queryRow.actions[0].open.params,
+    locale: 'zh-CN',
+  })
+  assert.equal(query.badges[0].text, '查询')
+  assert.equal(query.body.includes('viking://user/mlosun/memories/entities/kettu.md'), true)
+  assert.equal(query.fields.some((f) => f.label === '调用' && f.value === 'openviking_search'), true)
+  const edit = await emit('view.data', {
+    view: 'activity-detail',
+    params: editRow.actions[0].open.params,
+    locale: 'zh-CN',
+  })
+  assert.equal(edit.badges[0].text, '修改')
+  assert.equal(edit.body.includes('- 旧内容'), true)
+  assert.equal(edit.body.includes('+ 新内容'), true)
+})
+
+test('activity：OV 侧出错时仍显示工具调用层，不整页报错', async () => {
+  const { emit } = loadPlugin({
+    turns: ACTIVITY_TURNS,
+    fetch: (url) => {
+      const path = url.replace('http://127.0.0.1:1933', '')
+      if (path === '/api/v1/sessions') return { status: 500, headers: {}, body: '' }
+      throw new Error(`unexpected fetch ${path}`)
+    },
+  })
+  const view = await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  assert.deepEqual(view.scope, ['本会话', '查询 1 / 读取 1 / 新增 0 / 修改 1 / 删除 0'])
+  assert.deepEqual(rowsOf(view).map((r) => r.badges[0].text), ['修改', '读取', '查询'])
+})
+
+test('activity-detail：切到别的会话后（context.session 变了）拒绝显示旧会话详情', async () => {
+  const { emit } = loadPlugin({ turns: ACTIVITY_TURNS, fetch: activityFetch() })
+  await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  await assert.rejects(
+    () =>
+      emit('view.data', {
+        view: 'activity-detail',
+        params: { s: ACTIVITY_SESSION.id, id: 'a1' },
+        locale: 'zh-CN',
+        context: { session: { ...ACTIVITY_SESSION, id: '99999999-2222-4333-8444-555555555555' } },
+      }),
+    /这条活动记录已过期，请重新打开本会话活动/,
+  )
+  await assert.rejects(
+    () =>
+      emit('view.data', {
+        view: 'activity-detail',
+        params: { id: 'a1' },
+        locale: 'zh-CN',
+        context: { session: ACTIVITY_SESSION },
+      }),
+    /这条活动记录已过期，请重新打开本会话活动/,
+  )
+})
+
+test('activity：空结果会清掉上一个会话的 activity:current', async () => {
+  const { emit, state } = loadPlugin({ turns: ACTIVITY_TURNS, fetch: activityFetch() })
+  await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  assert.ok(state.storage.has('activity:current'))
+  const { emit: emitEmpty, state: stateEmpty } = loadPlugin({ turns: [], fetch: () => ok([]) })
+  stateEmpty.storage.set('activity:current', state.storage.get('activity:current'))
+  await emitEmpty('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: { ...ACTIVITY_SESSION, id: 'other-session' } },
+  })
+  assert.equal(stateEmpty.storage.has('activity:current'), false)
+})
+
+test('sessionProbes：有用户发言就只用用户发言，没有时才退回工具入参', () => {
+  const { plugin } = loadPlugin()
+  const { sessionProbes } = plugin.__internals
+  const onlyOne = sessionProbes([
+    { number: 1, agent: 'pi', user: '只有一条用户发言', assistant: '', tools: [toolCall('t:1', 'openviking_read', { uri: 'viking://x/a.md' })] },
+  ])
+  assert.deepEqual(onlyOne, ['只有一条用户发言'])
+  const noUser = sessionProbes([
+    { number: 1, agent: 'pi', user: '', assistant: '', tools: [toolCall('t:1', 'openviking_read', { uri: 'viking://x/a.md' })] },
+  ])
+  assert.equal(noUser.length, 1)
+  assert.equal(noUser[0].startsWith('{'), true)
+})
+
+test('activity-detail：工具 write / remember / forget 各自的详情渲染', async () => {
+  const turns = [
+    {
+      number: 1,
+      agent: 'pi',
+      user: '动手改',
+      assistant: '',
+      tools: [
+        toolCall('t:1', 'openviking_write', { uri: 'viking://user/mlosun/memories/cases/new.md', mode: 'create', content: '新内容' }),
+        toolCall('t:2', 'openviking_remember', { messages: [{ role: 'user', content: '记住这条结论' }] }),
+        toolCall('t:3', 'openviking_forget', { uri: 'viking://user/mlosun/memories/cases/gone.md' }),
+      ],
+    },
+  ]
+  const { emit } = loadPlugin({ turns, fetch: () => ok([]) })
+  const view = await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  const rows = rowsOf(view)
+  assert.deepEqual(rows.map((r) => r.badges[0].text), ['删除', '新增', '新增'])
+  const detail = async (i) =>
+    emit('view.data', {
+      view: 'activity-detail',
+      params: rows[i].actions[0].open.params,
+      locale: 'zh-CN',
+      context: { session: ACTIVITY_SESSION },
+    })
+  const remember = await detail(1)
+  assert.equal(remember.body.includes('记住这条结论'), true)
+  assert.equal(remember.body.includes('已提交后台抽取'), true)
+  const forget = await detail(0)
+  assert.equal(forget.body.includes('viking://user/mlosun/memories/cases/gone.md'), true)
+  const write = await detail(2)
+  assert.equal(write.badges[0].text, '新增')
+  assert.equal(write.body.includes('新内容'), true)
 })

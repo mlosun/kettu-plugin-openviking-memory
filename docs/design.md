@@ -23,31 +23,30 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
 - `mentionScope`（select，默认 `viking://~/memories`）：`@` 引用范围
 
 后两者共用同一套三档：`viking://`（整个 OpenViking）/ `viking://~/`（个人区）/ `viking://~/memories`（我的记忆）。
-权限只要 `network.custom`（只放行设置里填的那个源）与 `prompt.attach`（`@` 提及）。
+权限：`network.custom`（只放行设置里填的那个源）、`prompt.attach`（`@` 提及）、`sessions.summary`（活动页取当前会话上下文）、`sessions.content`（读当前会话工具调用）；最低 Kettu 版本 0.1.98。
 
 ## 界面
 
-入口只有侧边面板 `search`（form，`pane: true`，标题「OpenViking 记忆」）；插件自己的页面不放入口视图（只留设置与「出现在哪」）。
+入口只有侧边面板 `activity`（`page`，`pane: true`，标题沿用「OpenViking 记忆」，默认页内容为活动）；`search` / `overview` / `tree` / `results` 不再是入口，全部改成 `page` 视图，第一个块是同一组顶部切换按钮（`tabBlock`：活动 · 搜索 · 总览 · 记忆树，顺序与位置一致，当前页那个 `primary` 激活态、其余描边），后面接 list / form / empty 块；插件自己的页面不放入口视图（只留设置与「出现在哪」）。
 
-1. **搜索表单**：侧边面板 `search`（form，`pane: true`，标题「OpenViking 记忆」）唯一入口；
-   关键词（文本，必填）+ 范围（choice：全部 / 记忆 / 资源 / 技能，默认全部，就是 OV `search/find` 的 `context_type`）；
-   提交按钮「搜索」；底部按钮「总览」（`chart`）与「记忆树」（`folder`）。
+1. **搜索页**（`search`，page）：顶部是 `tabBlock` 切换按钮 + `form` 块（关键词必填 + 范围：全部 / 记忆 / 资源 / 技能，默认全部，就是 OV `search/find` 的 `context_type`）；
+   提交按钮「搜索」。
    `view.action`：空关键词回 `先输入关键词`；成功回 `open: results` + `params: { q, scope }`
-2. **搜索结果**（`results`，list）：调 `/search/find`，最多 20 行，按 记忆 → 资源 → 技能 的顺序合并：
+2. **搜索结果**（`results`，page）：调 `/search/find`，最多 20 行，按 记忆 → 资源 → 技能 的顺序合并：
    记忆与资源的 `.abstract.md` / `.overview.md` 目录摘要跳过（技能保留）；标题：记忆取 `abstract` 一级标题、
    跳过 Summary 这类通用标题，否则文件名（去 `.md`）；资源/技能取摘要首行；副标题（摘要余下部分，最长 200 字）、
    徽标（记忆 / 资源 / 技能 + `memory_type` 中文类别如「实体」「偏好」「事件」「案例」）、
    行末 = 相似度（`0.77`）；点一行进详情。没结果 → 空状态「没找到相关记忆」；出错 → 空状态 + 下面那句错误文案
 3. **记忆详情**（`memory`，detail）：`/content/read` 的 Markdown 全文放 `body`（截断到 2 万字），
    `fields` 列 URI（等宽）、类型、类别、相似度、tags；Kettu 自带返回箭头
-4. **记忆总览**（`overview`，list）：`/stats/memories` → 单行层级列表 + 十格条形图：
+4. **记忆总览**（`overview`，page）：`/stats/memories` → 单行层级列表 + 十格条形图：
    顶层「记忆总数」（图标 + 行末数字）；分组行「分类分布」「冷热分布」「长期未访问」（带图标、无数字）；
    子项**单行**：`\u3000\u3000├ 事件`（最后一项 `└`），计数放徽标（`tone: 'neutral'`），行末右对齐条形图 + 百分比
    （`██████░░░░  59%`，十格 + 空格 + 百分比补到 4 位）；分类按数量降序；顶层叶子「最老记忆」（行末 `x 天前`）。
    没有悬停说明、没有解释段落；Kettu 插件视图没有图表组件（详情正文的 mermaid/svg 会渲染成图片、不能悬停），
    百分比相对各自分组总数（分类/未访问 → 记忆总数，冷热 → 三者之和）。
    热度分 = 访问次数（log 过 sigmoid）× 时间衰减（半衰期 7 天），<0.2 冷、>0.6 热；长期未访问按 `updated_at` 超过 7/30 天算；最老按 `created_at`
-5. **记忆树**（`tree`，list）：`GET /api/v1/fs/ls?uri=…&limit=200` 从设置 `treeRoot` 选的那层开始
+5. **记忆树**（`tree`，page）：`GET /api/v1/fs/ls?uri=…&limit=200` 从设置 `treeRoot` 选的那层开始
    （`treeRoot` 三档：`viking://` 整个 / `viking://~/` 个人区 / `viking://~/memories` 我的记忆（默认），`treeRootSetting` 校验非法值退回默认）逐层浏览（不分页）：
    目录行 → `tree`；文件行 → `memory`；`scope` 显示 `viking://` + 路径最后 3 段；文件行末显示大小（B/KB/MB）；
    没有可点的面包屑（Kettu 顶栏 scope 不可点，也不画祖先行），回上层用 Kettu 自带返回箭头。
@@ -90,7 +89,7 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
   - 短 id 查不到 → `这条结果已过期，请重新搜索` / `这条记忆已过期，请重新 @ 搜索`
   - 记忆树的 node 失效 → `这个目录记录已过期，请重新打开记忆树`（目录）/ `这个文件的记录已过期，请重新打开记忆树`（详情）
   - 二进制文件 → `这个文件不是文本，读不了`
-- `network.fetch` 超时：搜索 8 秒、`@` 搜索 2.5 秒、`@` 取正文 4.5 秒、读正文 8 秒、总览 8 秒
+- `network.fetch` 超时：搜索 8 秒、`@` 搜索 2.5 秒、`@` 取正文 4.5 秒、读正文 8 秒、总览 8 秒、活动 8 秒、快照接口 8 秒；活动匹配 + 快照阶段总预算 18 秒（避免超过 Kettu `view.data` 30 秒上限）
 - 列表只读，没有任何写操作；不做 `memoryBackend`、不做自动召回/捕获
 - 显示文案默认中文；`title` 用 `{ "zh-CN": …, "en": … }`
 
@@ -103,7 +102,7 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
 
 ## 文件
 
-`plugin.json` · `sh.kettu/main.js` · `test/main.test.mjs` · `index.d.ts`（拷自 Kettu 0.1.86 `packages/plugin-api`，MIT）·
+`plugin.json` · `sh.kettu/main.js` · `test/main.test.mjs` · `index.d.ts`（拷自 Kettu 0.1.98 `packages/plugin-api`，MIT；`files.d.ts` 已并入）·
 `manifest.check.ts` · `tsconfig.json` · `package.json` · `LICENSE` · `assets/icon.png` · `README.md` · `docs/design.md` · `docs/demo/openviking-memory-demo.html`
 
 目录：`~/CNB/kettu-plugin-openviking-memory/`，不装 `node_modules`（`typecheck` 走 `npx --yes --package typescript tsc --noEmit`）。
@@ -112,3 +111,12 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
 
 非官方第三方插件，与 OpenViking / 火山引擎无关；仅调用其公开 HTTP API。
 图标 `assets/icon.png`（512×512 PNG）：OpenViking 仓库官方 logo SVG（`frontend/docs/docs/public/logo-dark.svg`）配官方深色底 `#07090D` 渲染，形状颜色未改。
+
+
+## 本会话活动（2026-12-23 增）
+
+- 新视图 `activity`（`page`，`pane: true`，标题沿用「OpenViking 记忆」，侧边面板唯一入口）与 `activity-detail`（detail）；`search` / `results` / `tree` / `overview` 都改成 `page` 视图，顶部第一个块是 `tabBlock` 切换按钮（当前页 `primary`）；权限增 `sessions.summary`（取 `view.data` 的 `context.session`，知道当前侧边栏是哪个会话）与 `sessions.content`（`sessions.read({ tools: true })` 读工具调用）；`kettu` 最低版本 0.1.98。
+- 两层来源：① 工具调用层（`sessions.read` 最多 5 页 × 20 轮，筛 `openviking_*`：read → 读取；search/grep/glob/list/tree → 查询；edit/write(非 create) → 修改；write(create)/remember → 新增；forget/forget_memory → 删除；失败/取消跳过；health 等不认）；② 会话提交后自动抽取（探针=本会话用户发言片段最多 4 条，一条用户文字都没有时才退回工具入参片段；在 `mod_time` 不早于会话创建前 5 分钟、按与 `updatedAt` 接近程度排序的 ≤12 个候选里用 `POST /api/v1/sessions/history` 搜到 OV 会话，匹配存 `activity:match`，匹配与快照总预算 18 秒 → `/api/v1/snapshot/log`（每页 100 条 × 最多 5 页 = 500 条，翻到早于会话创建前 1 小时就停）筛带 `sessions/<ov会话 id>` 的提交（≤20 个）→ `/api/v1/snapshot/diff-paths` 得 added/modified/deleted）。
+- 行：按时间倒序不分组，活动徽标在 `badges` 首位、不配 `icon`；副标题写来源；行末自动抽取给 HH:MM，工具调用给「第 N 轮」；`scope` = `本会话` + 一行完整的五类计数（`查询 n / 读取 n / 新增 n / 修改 n / 删除 n`）。
+- 详情：条目存 `storage` 的 `activity:current`（带 `sessionId`；当前侧边栏 `context.session.id`、`params.s`、存下的 `sessionId` 任一不一致就抛过期；活动结果为空/出错时删掉该键）；读取给 `/api/v1/content/read` 全文（拆 frontmatter、2 万字上限）；查询给命中 URI 清单；工具修改给新旧对比；自动抽取给 `/api/v1/snapshot/diff` 的 `diff_text`（截 1.2 万字）；删除给被删 URI；过期 / 切会话 →「这条活动记录已过期，请重新打开本会话活动」。
+- 没在会话侧边栏里打开（无 `context.session`）→「请在会话侧边栏里打开」；OV 侧失败不拖垮工具调用层，两层都空才显示错误。

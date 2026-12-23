@@ -16,6 +16,30 @@ const TREE_REF_KEEP = 100
 const PARAM_VALUE_MAX = 200
 const RESULTS_KEY = 'results'
 const MENTION_PREFIX = 'mention:'
+const SNAPSHOT_LOG_PATH = '/api/v1/snapshot/log'
+const SNAPSHOT_DIFF_PATHS_PATH = '/api/v1/snapshot/diff-paths'
+const SNAPSHOT_DIFF_PATH = '/api/v1/snapshot/diff'
+const SESSIONS_LIST_PATH = '/api/v1/sessions'
+const SESSIONS_HISTORY_PATH = '/api/v1/sessions/history'
+const ACTIVITY_KEY = 'activity:current'
+const ACTIVITY_MATCH_KEY = 'activity:match'
+const ACTIVITY_PAGE_TURNS = 20
+const ACTIVITY_MAX_PAGES = 5
+const ACTIVITY_MAX_ROWS = 200
+const ACTIVITY_MAX_CANDIDATES = 12
+const ACTIVITY_MAX_COMMITS = 20
+const ACTIVITY_LOG_PAGE = 100
+const ACTIVITY_LOG_PAGES = 5
+const ACTIVITY_TOOL_OUTPUT = 4_000
+const ACTIVITY_FIELD_MAX = 1_200
+const SNAPSHOT_DIFF_MAX = 12_000
+const TIMEOUT_ACTIVITY = 8_000
+const TIMEOUT_SNAPSHOT = 8_000
+const ACTIVITY_BUDGET = 18_000
+/** @type {Record<ActivityKind, string>} */
+const ACTIVITY_LABELS = { read: '读取', query: '查询', add: '新增', edit: '修改', del: '删除' }
+/** @type {Record<ActivityKind, ViewBadge['tone']>} */
+const ACTIVITY_TONES = { read: 'info', query: 'info', add: 'success', edit: 'warning', del: 'danger' }
 
 const RESULT_LIMIT = 20
 const MENTION_LIMIT = 8
@@ -62,6 +86,8 @@ const GENERIC_HEADINGS = new Set([
 /** @typedef {import('../index').MentionItem} MentionItem */
 /** @typedef {{ key: string, value: string }} FrontmatterEntry */
 /** @typedef {{ meta: FrontmatterEntry[], body: string }} SplitContent */
+/** @typedef {'read' | 'query' | 'add' | 'edit' | 'del'} ActivityKind */
+/** @typedef {{ id: string, kind: ActivityKind, source: 'tool' | 'auto', tool?: string, turn?: number, uri?: string, title?: string, label?: string, oldText?: string, newText?: string, content?: string, hits?: string[], commit?: string, from?: string, timeMs?: number }} ActivityItem */
 
 /** @type {EntryType[]} */
 const TYPES = ['memory', 'resource', 'skill']
@@ -711,37 +737,84 @@ function overviewRows(result) {
   return { total, rows }
 }
 /**
- * 搜索表单：关键词（必填）+ 范围；底部按钮「总览」「记忆树」。
- * @returns {FormViewData}
+ * 四个主页面顶部的切换按钮：活动 / 搜索 / 总览 / 记忆树；当前页那个是主按钮（激活态），其余描边。
+ * @param {string} current
+ * @returns {import('../index').PageBlock}
+ */
+function tabBlock(current) {
+  /** @type {[string, string, import('../index').ViewIcon][]} */
+  const tabs = [
+    ['activity', '活动', 'clock'],
+    ['search', '搜索', 'search'],
+    ['overview', '总览', 'chart'],
+    ['tree', '记忆树', 'folder'],
+  ]
+  return {
+    type: 'buttons',
+    actions: tabs.map(([view, label, icon]) => {
+      /** @type {import('../index').ViewAction} */
+      const action = { id: `tab-${view}`, label, icon, open: { view } }
+      if (view === current) action.primary = true
+      return action
+    }),
+  }
+}
+
+/**
+ * 空状态块。
+ * @param {string} title
+ * @param {string} [description]
+ * @returns {import('../index').PageBlock}
+ */
+function emptyBlock(title, description) {
+  return description === undefined ? { type: 'empty', title } : { type: 'empty', title, description }
+}
+
+/**
+ * 列表块：有行就给 list 块，没行给空状态块。
+ * @param {ViewRow[]} rows
+ * @param {{ title: string, description?: string }} empty
+ * @returns {import('../index').PageBlock}
+ */
+function listBlock(rows, empty) {
+  if (rows.length === 0) return emptyBlock(empty.title, empty.description)
+  return { type: 'list', rows }
+}
+
+/**
+ * 搜索页：顶部切换按钮 + 搜索表单（关键词必填 + 范围）。
+ * @returns {import('../index').PageViewData}
  */
 function formData() {
   return {
-    fields: [
+    blocks: [
+      tabBlock('search'),
       {
-        type: 'text',
-        key: 'q',
-        label: '关键词',
-        placeholder: '例如：Kettu 插件',
-        required: true,
-        maxLength: 200,
-      },
-      {
-        type: 'choice',
-        key: 'scope',
-        label: '范围',
-        options: [
-          { value: 'all', label: '全部' },
-          { value: 'memory', label: '记忆' },
-          { value: 'resource', label: '资源' },
-          { value: 'skill', label: '技能' },
+        type: 'form',
+        fields: [
+          {
+            type: 'text',
+            key: 'q',
+            label: '关键词',
+            placeholder: '例如：Kettu 插件',
+            required: true,
+            maxLength: 200,
+          },
+          {
+            type: 'choice',
+            key: 'scope',
+            label: '范围',
+            options: [
+              { value: 'all', label: '全部' },
+              { value: 'memory', label: '记忆' },
+              { value: 'resource', label: '资源' },
+              { value: 'skill', label: '技能' },
+            ],
+            value: 'all',
+          },
         ],
-        value: 'all',
+        submit: { id: 'search', label: '搜索', primary: true },
       },
-    ],
-    submit: { id: 'search', label: '搜索', primary: true },
-    actions: [
-      { id: 'overview', label: '总览', icon: 'chart' },
-      { id: 'tree', label: '记忆树', icon: 'folder' },
     ],
   }
 }
@@ -993,17 +1066,16 @@ async function uriFromParams(params) {
 }
 
 /**
- * 记忆树视图：从 `viking://` 根逐层浏览 OpenViking 虚拟文件系统。
+ * 记忆树页：顶部切换按钮 + 目录列表。
  * @param {Record<string, string>} params
- * @returns {Promise<ListViewData>}
+ * @returns {Promise<import('../index').PageViewData>}
  */
 async function treeData(params) {
   const fromParams = await uriFromParams(params)
   if (fromParams === null && typeof params.node === 'string') {
     return {
       scope: treeScope('viking://'),
-      rows: [],
-      empty: { title: '这个目录记录已过期', description: '请重新打开记忆树' },
+      blocks: [tabBlock('tree'), emptyBlock('这个目录记录已过期', '请重新打开记忆树')],
     }
   }
   const uri = fromParams ?? (await treeRootSetting())
@@ -1022,15 +1094,653 @@ async function treeData(params) {
       if (row) rows.push(row)
     }
     await pruneTreeRefs()
-    return { scope: treeScope(uri), rows, empty: { title: '这个目录里没有内容' } }
+    return {
+      scope: treeScope(uri),
+      blocks: [tabBlock('tree'), listBlock(rows, { title: '这个目录里没有内容' })],
+    }
   } catch (error) {
     return {
       scope: treeScope(uri),
-      rows: [],
-      empty: { title: '查不到目录', description: errorMessage(error) },
+      blocks: [tabBlock('tree'), emptyBlock('查不到目录', errorMessage(error))],
     }
   }
 }
+// ---------- 本会话活动：纯函数 ----------
+
+/**
+ * 工具名 → OpenViking 动作（read / search / edit / …）；不是 OpenViking 工具返回 null。
+ * @param {string} title
+ * @returns {string | null}
+ */
+function ovToolAction(title) {
+  const match = /^(?:mcp__)?openviking(?:__|_)([a-z0-9_]+)$/i.exec(title.trim())
+  return match !== null && match[1] !== undefined ? match[1].toLowerCase() : null
+}
+
+/**
+ * 工具入参（JSON 文本）解析成对象；解析不了返回 null。
+ * @param {unknown} input
+ * @returns {Record<string, unknown> | null}
+ */
+function parseToolInput(input) {
+  if (typeof input !== 'string' || input.trim() === '') return null
+  try {
+    return rec(JSON.parse(input))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 工具输出里提到的 viking:// 地址（去重，最多 20 条）。
+ * @param {unknown} output
+ * @returns {string[]}
+ */
+function outputUris(output) {
+  if (typeof output !== 'string' || output === '') return []
+  const found = output.match(/viking:\/\/[^\s)\]"'<>`]+/g) ?? []
+  const seen = new Set()
+  /** @type {string[]} */
+  const out = []
+  for (const raw of found) {
+    const uri = raw.replace(/[.,;:，。；：]+$/, '')
+    if (seen.has(uri)) continue
+    seen.add(uri)
+    out.push(uri)
+    if (out.length >= 20) break
+  }
+  return out
+}
+
+/**
+ * 一次 OpenViking 工具调用 → 活动条目（没有可展示的内容返回空数组）。
+ * @param {{ title?: unknown, input?: unknown, output?: unknown, status?: unknown }} call
+ * @param {number} turn
+ * @returns {ActivityItem[]}
+ */
+function toolActivityItems(call, turn) {
+  const title = typeof call.title === 'string' ? call.title : ''
+  const action = ovToolAction(title)
+  if (action === null) return []
+  if (call.status === 'failed' || call.status === 'cancelled') return []
+  const tool = `openviking_${action}`
+  const input = parseToolInput(call.input) ?? {}
+  const output = typeof call.output === 'string' ? call.output : ''
+  /** @type {ActivityItem[]} */
+  const items = []
+  /** @returns {string[]} */
+  const urisOf = () => {
+    const single = text(input.uri)
+    if (single !== null) return [single]
+    if (!Array.isArray(input.uris)) return []
+    return input.uris.filter((value) => typeof value === 'string' && value !== '')
+  }
+  const base = { id: '', source: /** @type {'tool'} */ ('tool'), tool, turn }
+  if (action === 'read') {
+    for (const uri of urisOf()) {
+      items.push({ ...base, kind: 'read', uri, title: truncate(filenameOf(uri), MAX_TITLE) })
+    }
+    return items
+  }
+  if (action === 'search' || action === 'grep') {
+    const query = text(input.query) ?? text(input.pattern) ?? ''
+    const verb = action === 'search' ? '搜索' : '全文搜索'
+    items.push({ ...base, kind: 'query', label: `${verb}「${truncate(query, 40)}」`, hits: outputUris(output) })
+    return items
+  }
+  if (action === 'glob') {
+    const pattern = text(input.pattern) ?? ''
+    items.push({ ...base, kind: 'query', label: `查找文件「${truncate(pattern, 40)}」`, hits: outputUris(output) })
+    return items
+  }
+  if (action === 'list' || action === 'tree') {
+    const uri = text(input.uri) ?? 'viking://'
+    items.push({ ...base, kind: 'query', label: `列目录 ${truncate(displayPath(uri), 60)}`, uri, hits: outputUris(output) })
+    return items
+  }
+  if (action === 'edit') {
+    const uri = text(input.uri)
+    if (uri === null) return []
+    items.push({
+      ...base,
+      kind: 'edit',
+      uri,
+      title: truncate(filenameOf(uri), MAX_TITLE),
+      oldText: truncate(typeof input.old_string === 'string' ? input.old_string : '', ACTIVITY_FIELD_MAX),
+      newText: truncate(typeof input.new_string === 'string' ? input.new_string : '', ACTIVITY_FIELD_MAX),
+    })
+    return items
+  }
+  if (action === 'write') {
+    const uri = text(input.uri)
+    if (uri === null) return []
+    const mode = text(input.mode) ?? ''
+    items.push({
+      ...base,
+      kind: mode === 'create' ? 'add' : 'edit',
+      uri,
+      title: truncate(filenameOf(uri), MAX_TITLE),
+      content: truncate(typeof input.content === 'string' ? input.content : '', ACTIVITY_FIELD_MAX),
+    })
+    return items
+  }
+  if (action === 'remember') {
+    const messages = Array.isArray(input.messages) ? input.messages : []
+    const texts = messages
+      .map((message) => text(rec(message)?.content) ?? '')
+      .filter((value) => value !== '')
+    const label = truncate(firstLine(texts[0] ?? '') || '提交记忆', 60)
+    items.push({ ...base, kind: 'add', label, content: truncate(texts.join('\n\n'), ACTIVITY_FIELD_MAX) })
+    return items
+  }
+  if (action === 'forget' || action === 'forget_memory') {
+    for (const uri of urisOf()) {
+      items.push({ ...base, kind: 'del', uri, title: truncate(filenameOf(uri), MAX_TITLE) })
+    }
+    return items
+  }
+  return []
+}
+
+/**
+ * 用本会话的用户发言片段当探针，去 OV 会话里找到它；没有用户文字时退回工具入参片段。
+ * @param {import('../index').SessionTurn[]} turns
+ * @returns {string[]}
+ */
+function sessionProbes(turns) {
+  /** @type {string[]} */
+  const probes = []
+  /** @param {unknown} value */
+  const add = (value) => {
+    if (typeof value !== 'string') return
+    const clean = value.replace(/\s+/g, ' ').trim()
+    if (clean.length < 2) return
+    const probe = clean.slice(0, 30)
+    if (probe.length < 2 || probes.includes(probe)) return
+    probes.push(probe)
+  }
+  /** @type {string[]} */
+  const users = []
+  for (const turn of turns) {
+    if (turn !== undefined && typeof turn.user === 'string' && turn.user.trim() !== '') {
+      users.push(turn.user)
+    }
+  }
+  const indices = users.length <= 4 ? users.map((_, index) => index) : [0, Math.floor(users.length / 2), users.length - 1]
+  for (const index of indices) {
+    add(users[index])
+    if (probes.length >= 4) break
+  }
+  if (probes.length > 0) return probes
+  for (let i = turns.length - 1; i >= 0 && probes.length < 4; i--) {
+    const turn = turns[i]
+    const tools = turn !== undefined && Array.isArray(turn.tools) ? turn.tools : []
+    for (let j = tools.length - 1; j >= 0 && probes.length < 4; j--) {
+      add(tools[j]?.input)
+    }
+  }
+  return probes
+}
+
+/**
+ * 查询参数拼串（丢掉 undefined / null / 空串）。
+ * @param {Record<string, string | number | undefined | null>} params
+ * @returns {string}
+ */
+function queryString(params) {
+  return Object.entries(params)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
+    .join('&')
+}
+
+/**
+ * 本地时间 HH:MM。
+ * @param {number} ms
+ * @returns {string}
+ */
+function formatClock(ms) {
+  const date = new Date(ms)
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * 本地时间 YYYY-MM-DD HH:MM。
+ * @param {number} ms
+ * @returns {string}
+ */
+function formatStamp(ms) {
+  const date = new Date(ms)
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day} ${formatClock(ms)}`
+}
+
+/**
+ * 把文本包成 Markdown 代码块（围栏比正文里最长的反引号还长）。
+ * @param {string} code
+ * @param {string} language
+ * @returns {string}
+ */
+function codeFence(code, language) {
+  let longest = 2
+  for (const run of code.matchAll(/`+/g)) longest = Math.max(longest, run[0].length)
+  const fence = '`'.repeat(longest + 1)
+  return `${fence}${language}\n${code}\n${fence}`
+}
+
+/**
+ * 活动行：活动徽标放最前面（数组第一项）、不配图标；行末自动抽取给时间、工具调用给轮次。
+ * @param {ActivityItem} item
+ * @param {string} sessionId
+ * @returns {ViewRow}
+ */
+function activityRowOf(item, sessionId) {
+  const category = item.uri === undefined ? null : categoryFromUri(item.uri)
+  const categoryText = category === null ? '' : ` · ${categoryLabel(category) ?? category}`
+  const titleText = item.title ?? item.label ?? item.uri ?? '活动'
+  let subtitle = ''
+  if (item.source === 'auto') {
+    subtitle = `会话提交后自动抽取${categoryText}`
+  } else if (item.kind === 'query') {
+    const parts = [item.tool ?? '']
+    if (item.hits !== undefined && item.hits.length > 0) parts.push(`命中 ${item.hits.length} 条`)
+    subtitle = parts.filter((part) => part !== '').join(' · ')
+  } else {
+    subtitle = `${item.tool ?? ''}${categoryText}`
+  }
+  /** @type {ViewRow} */
+  const row = {
+    id: item.id,
+    title: truncate(titleText, 200),
+    badges: [{ text: ACTIVITY_LABELS[item.kind], tone: ACTIVITY_TONES[item.kind] }],
+    actions: [
+      { id: 'open', label: '详情', open: { view: 'activity-detail', params: { s: sessionId, id: item.id } } },
+    ],
+  }
+  if (subtitle !== '') row.subtitle = truncate(subtitle, 300)
+  if (item.source === 'auto') {
+    if (item.timeMs !== undefined) row.end = formatClock(item.timeMs)
+  } else if (item.turn !== undefined) {
+    row.end = `第 ${item.turn} 轮`
+  }
+  return row
+}
+
+/**
+ * 把 storage 里的一条活动记录还原成 ActivityItem；结构不对返回 null。
+ * @param {unknown} value
+ * @returns {ActivityItem | null}
+ */
+function activityItemOf(value) {
+  const raw = rec(value)
+  if (!raw) return null
+  const id = text(raw.id)
+  const kind = raw.kind
+  const source = raw.source
+  if (id === null) return null
+  if (kind !== 'read' && kind !== 'query' && kind !== 'add' && kind !== 'edit' && kind !== 'del') return null
+  if (source !== 'tool' && source !== 'auto') return null
+  /** @type {ActivityItem} */
+  const item = { id, kind, source }
+  if (typeof raw.tool === 'string') item.tool = raw.tool
+  if (typeof raw.turn === 'number') item.turn = raw.turn
+  if (typeof raw.uri === 'string') item.uri = raw.uri
+  if (typeof raw.title === 'string') item.title = raw.title
+  if (typeof raw.label === 'string') item.label = raw.label
+  if (typeof raw.oldText === 'string') item.oldText = raw.oldText
+  if (typeof raw.newText === 'string') item.newText = raw.newText
+  if (typeof raw.content === 'string') item.content = raw.content
+  if (Array.isArray(raw.hits)) item.hits = raw.hits.filter((hit) => typeof hit === 'string')
+  if (typeof raw.commit === 'string') item.commit = raw.commit
+  if (typeof raw.from === 'string') item.from = raw.from
+  if (typeof raw.timeMs === 'number') item.timeMs = raw.timeMs
+  return item
+}
+
+// ---------- 本会话活动：取数 ----------
+
+/**
+ * 读本会话的轮次（含工具调用），从最新的分页往旧的看，最多 ACTIVITY_MAX_PAGES 页。
+ * @param {string} sessionId
+ * @returns {Promise<import('../index').SessionTurn[]>}
+ */
+async function sessionTurns(sessionId) {
+  /** @type {import('../index').SessionTurn[]} */
+  const turns = []
+  /** @type {number | undefined} */
+  let before
+  for (let page = 0; page < ACTIVITY_MAX_PAGES; page++) {
+    /** @type {import('../index').SessionsReadOptions} */
+    const options = {
+      id: sessionId,
+      limit: ACTIVITY_PAGE_TURNS,
+      tools: true,
+      toolOutput: ACTIVITY_TOOL_OUTPUT,
+    }
+    if (before !== undefined) options.before = before
+    const got = await kettu.call('sessions.read', options)
+    const list = Array.isArray(got.turns) ? got.turns : []
+    turns.unshift(...list)
+    if (got.moreBefore === null || got.moreBefore === undefined) break
+    before = got.moreBefore
+  }
+  return turns
+}
+
+/**
+ * 把轮次里的 OpenViking 工具调用变成活动条目（新到旧）。
+ * @param {import('../index').SessionTurn[]} turns
+ * @returns {ActivityItem[]}
+ */
+function toolActivityOf(turns) {
+  /** @type {ActivityItem[]} */
+  const items = []
+  for (let i = turns.length - 1; i >= 0 && items.length < ACTIVITY_MAX_ROWS; i--) {
+    const turn = turns[i]
+    if (!turn) continue
+    const tools = Array.isArray(turn.tools) ? turn.tools : []
+    for (let j = tools.length - 1; j >= 0 && items.length < ACTIVITY_MAX_ROWS; j--) {
+      const call = tools[j]
+      if (!call) continue
+      for (const item of toolActivityItems(call, turn.number)) {
+        items.push(item)
+        if (items.length >= ACTIVITY_MAX_ROWS) break
+      }
+    }
+  }
+  return items
+}
+
+/**
+ * 用探针在近期的 OV 会话里找到当前 Kettu 会话对应的那个，顺带得到记忆根目录（结果缓存在 storage）。
+ * @param {import('../index').SessionInfo} session
+ * @param {import('../index').SessionTurn[]} turns
+ * @returns {Promise<{ sid: string, memoriesRoot: string } | null>}
+ */
+async function matchOvSession(session, turns) {
+  const probes = sessionProbes(turns)
+  if (probes.length === 0) return null
+  const cached = rec(await kettu.call('storage.get', ACTIVITY_MATCH_KEY))
+  if (cached !== null && cached.sessionId === session.id) {
+    const sid = text(cached.sid)
+    const memoriesRoot = text(cached.memoriesRoot)
+    if (sid !== null && memoriesRoot !== null) return { sid, memoriesRoot }
+  }
+  const list = await request(SESSIONS_LIST_PATH, { timeoutMs: TIMEOUT_ACTIVITY })
+  if (!Array.isArray(list)) return null
+  const since = (typeof session.createdAt === 'number' ? session.createdAt : 0) - 300_000
+  /** @type {{ sid: string, uri: string, at: number }[]} */
+  const candidates = []
+  for (const raw of list) {
+    const item = rec(raw)
+    if (!item) continue
+    const sid = text(item.session_id)
+    const uri = text(item.uri)
+    const mod = text(item.mod_time)
+    if (sid === null || uri === null || mod === null) continue
+    const at = Date.parse(mod)
+    if (Number.isFinite(at) && since > 0 && at < since) continue
+    candidates.push({ sid, uri, at: Number.isFinite(at) ? at : 0 })
+  }
+  const target = typeof session.updatedAt === 'number' ? session.updatedAt : 0
+  candidates.sort((a, b) => Math.abs(a.at - target) - Math.abs(b.at - target))
+  const deadline = Date.now() + ACTIVITY_BUDGET
+  for (const candidate of candidates.slice(0, ACTIVITY_MAX_CANDIDATES)) {
+    if (Date.now() > deadline) break
+    for (const probe of probes) {
+      if (Date.now() > deadline) break
+      const result = await request(SESSIONS_HISTORY_PATH, {
+        method: 'POST',
+        body: { action: 'search', session: candidate.sid, query: probe, limit: 1 },
+        timeoutMs: TIMEOUT_ACTIVITY,
+      })
+      const content = rec(result)?.text
+      if (typeof content === 'string' && /[1-9]\d* matching line/.test(content)) {
+        const root = candidate.uri.replace(/\/sessions\/[^/]+\/?$/, '')
+        const found = { sid: candidate.sid, memoriesRoot: `${root}/memories` }
+        await kettu.call('storage.set', ACTIVITY_MATCH_KEY, { sessionId: session.id, ...found })
+        return found
+      }
+    }
+  }
+  return null
+}
+
+/**
+ * 某会话提交后 OV 自动抽取的记忆变更（来自快照提交）。
+ * 快照日志每次只取 100 条、最多翻 5 页（共 500 条），避开 Kettu 插件 256 KB 的响应上限；
+ * 翻到早于会话创建的提交就停。
+ * @param {{ sid: string, memoriesRoot: string }} ov
+ * @param {number | undefined} sinceMs
+ * @returns {Promise<ActivityItem[]>}
+ */
+async function autoActivityItems(ov, sinceMs) {
+  const needle = `sessions/${ov.sid}`
+  /** @type {Record<string, unknown>[]} */
+  const commits = []
+  const deadline = Date.now() + ACTIVITY_BUDGET
+  for (let page = 0; page < ACTIVITY_LOG_PAGES && commits.length < ACTIVITY_MAX_COMMITS; page++) {
+    if (Date.now() > deadline) break
+    const log = await request(
+      `${SNAPSHOT_LOG_PATH}?${queryString({
+        paths: ov.memoriesRoot,
+        limit: ACTIVITY_LOG_PAGE,
+        offset: page * ACTIVITY_LOG_PAGE,
+      })}`,
+      { timeoutMs: TIMEOUT_SNAPSHOT },
+    )
+    if (!Array.isArray(log) || log.length === 0) break
+    let reachedOlder = false
+    for (const raw of log) {
+      const commit = rec(raw)
+      if (!commit) continue
+      const seconds = num(rec(commit.committer)?.time_seconds)
+      if (sinceMs !== undefined && seconds !== null && seconds * 1000 < sinceMs - 3_600_000) {
+        reachedOlder = true
+        break
+      }
+      const message = text(commit.message)
+      if (message === null || !message.includes(needle)) continue
+      commits.push(commit)
+      if (commits.length >= ACTIVITY_MAX_COMMITS) break
+    }
+    if (reachedOlder || log.length < ACTIVITY_LOG_PAGE) break
+  }
+  /** @type {ActivityItem[]} */
+  const items = []
+  for (const commit of commits) {
+    if (Date.now() > deadline) break
+    const oid = text(commit.oid)
+    if (oid === null) continue
+    const parents = Array.isArray(commit.parents) ? commit.parents : []
+    const from = parents.length > 0 ? text(parents[0]) ?? undefined : undefined
+    const changed = await request(
+      `${SNAPSHOT_DIFF_PATHS_PATH}?${queryString({ paths: ov.memoriesRoot, to: oid, from, limit: 100 })}`,
+      { timeoutMs: TIMEOUT_SNAPSHOT },
+    )
+    const changes = rec(changed)?.changes
+    if (!Array.isArray(changes)) continue
+    const seconds = num(rec(commit.committer)?.time_seconds)
+    const timeMs = seconds === null ? undefined : seconds * 1000
+    for (const rawChange of changes) {
+      const change = rec(rawChange)
+      if (!change) continue
+      const uri = text(change.uri)
+      const type = text(change.change_type)
+      if (uri === null || type === null) continue
+      const kind = type === 'added' ? 'add' : type === 'modified' ? 'edit' : type === 'deleted' ? 'del' : null
+      if (kind === null) continue
+      items.push({ id: '', kind, source: 'auto', uri, title: truncate(filenameOf(uri), MAX_TITLE), commit: oid, from, timeMs })
+      if (items.length >= ACTIVITY_MAX_ROWS) return items
+    }
+  }
+  return items
+}
+
+/**
+ * 活动页（侧边面板唯一入口、默认页）：顶部切换按钮 + 当前会话的 OpenViking 查/读/增/改/删。
+ * @param {import('../index').ViewContext | undefined} context
+ * @returns {Promise<import('../index').PageViewData>}
+ */
+async function activityData(context) {
+  const session = context?.session
+  const sessionId = session?.id
+  if (typeof sessionId !== 'string' || sessionId === '' || session === undefined) {
+    await kettu.call('storage.delete', ACTIVITY_KEY)
+    return {
+      blocks: [
+        tabBlock('activity'),
+        emptyBlock('请在会话侧边栏里打开', '这个视图按当前会话显示 OpenViking 记忆的查、读、增、改、删'),
+      ],
+    }
+  }
+  /** @type {import('../index').SessionTurn[]} */
+  let turns
+  try {
+    turns = await sessionTurns(sessionId)
+  } catch (error) {
+    await kettu.call('storage.delete', ACTIVITY_KEY)
+    return {
+      scope: ['本会话'],
+      blocks: [tabBlock('activity'), emptyBlock('查不到本会话的活动', errorMessage(error))],
+    }
+  }
+  const toolItems = toolActivityOf(turns)
+  /** @type {ActivityItem[]} */
+  let autoItems = []
+  /** @type {string | null} */
+  let ovError = null
+  try {
+    const ov = await matchOvSession(session, turns)
+    if (ov !== null) autoItems = await autoActivityItems(ov, typeof session.createdAt === 'number' ? session.createdAt : undefined)
+  } catch (error) {
+    ovError = errorMessage(error)
+  }
+  const all = [...autoItems, ...toolItems].slice(0, ACTIVITY_MAX_ROWS)
+  if (all.length === 0) {
+    await kettu.call('storage.delete', ACTIVITY_KEY)
+    return {
+      scope: ['本会话'],
+      blocks: [
+        tabBlock('activity'),
+        ovError !== null
+          ? emptyBlock('查不到 OpenViking 活动', ovError)
+          : emptyBlock('这个会话里还没有 OpenViking 活动', '让 agent 查或记记忆后，这里会出现'),
+      ],
+    }
+  }
+  all.forEach((item, index) => {
+    item.id = `a${index + 1}`
+  })
+  await kettu.call('storage.set', ACTIVITY_KEY, { sessionId, items: all })
+  /** @type {Record<ActivityKind, number>} */
+  const counts = { read: 0, query: 0, add: 0, edit: 0, del: 0 }
+  for (const item of all) counts[item.kind] += 1
+  const summary = (/** @type {ActivityKind} */ kind) => `${ACTIVITY_LABELS[kind]} ${counts[kind]}`
+  /** @type {ActivityKind[]} */
+  const order = ['query', 'read', 'add', 'edit', 'del']
+  return {
+    scope: ['本会话', order.map(summary).join(' / ')],
+    blocks: [tabBlock('activity'), listBlock(all.map((item) => activityRowOf(item, sessionId)), { title: '这个会话里还没有 OpenViking 活动' })],
+  }
+}
+
+/**
+ * 活动详情：读过的正文、查询命中、编辑前后 diff、自动抽取的快照 diff。
+ * 当前侧边栏会话（context.session.id，如果有）与 params.s 都必须和存下的条目属于同一个会话。
+ * @param {Record<string, string>} params
+ * @param {import('../index').ViewContext | undefined} context
+ * @returns {Promise<DetailViewData>}
+ */
+async function activityDetailData(params, context) {
+  const stored = rec(await kettu.call('storage.get', ACTIVITY_KEY))
+  const sessionId = text(stored?.sessionId)
+  const rawList = Array.isArray(stored?.items) ? stored.items : []
+  const id = typeof params.id === 'string' ? params.id : ''
+  /** @type {ActivityItem | null} */
+  let item = null
+  for (const raw of rawList) {
+    const one = activityItemOf(raw)
+    if (one !== null && one.id === id) {
+      item = one
+      break
+    }
+  }
+  const stale = new Error('这条活动记录已过期，请重新打开本会话活动')
+  if (item === null || sessionId === null) throw stale
+  if (typeof params.s !== 'string' || params.s !== sessionId) throw stale
+  const currentId = context?.session?.id
+  if (typeof currentId === 'string' && currentId !== sessionId) throw stale
+  let titleText = item.title ?? item.label ?? (item.uri === undefined ? '活动' : filenameOf(item.uri))
+  /** @type {{ label: string, value: string, mono?: boolean }[]} */
+  const fields = []
+  if (item.tool !== undefined) fields.push({ label: '调用', value: item.tool, mono: true })
+  if (item.turn !== undefined) fields.push({ label: '轮次', value: `第 ${item.turn} 轮` })
+  if (item.source === 'auto') {
+    fields.push({ label: '来源', value: '会话提交后自动抽取' })
+    if (item.timeMs !== undefined) fields.push({ label: '时间', value: formatStamp(item.timeMs) })
+  }
+  if (item.uri !== undefined) fields.push({ label: 'URI', value: truncate(item.uri, 500), mono: true })
+  if (item.commit !== undefined) fields.push({ label: '快照', value: item.commit.slice(0, 12), mono: true })
+  let body = ''
+  if (item.kind === 'read' && item.uri !== undefined) {
+    try {
+      const read = await readContent(item.uri, TIMEOUT_READ)
+      if (read.text.includes('\u0000')) {
+        body = '这个文件不是文本，读不了'
+      } else {
+        const split = splitFrontmatter(read.text)
+        const heading = headingTitle(split.body)
+        if (heading !== '') titleText = truncate(heading, 200)
+        body = detailBody(split.body, read.partial)
+      }
+    } catch (error) {
+      body = `读不到这条记忆的当前内容：${errorMessage(error)}`
+    }
+  } else if (item.kind === 'query') {
+    /** @type {string[]} */
+    const lines = []
+    if (item.label !== undefined) lines.push(`**${item.label}**`)
+    if (item.hits !== undefined && item.hits.length > 0) {
+      lines.push('')
+      for (const uri of item.hits) lines.push(`- \`${uri}\``)
+    } else {
+      lines.push('', '_没有解析到命中的条目_')
+    }
+    body = lines.join('\n')
+  } else if (item.source === 'auto' && item.commit !== undefined && item.uri !== undefined) {
+    try {
+      const query = queryString({ path: item.uri, to: item.commit, from: item.from, raw: 'true' })
+      const res = await request(`${SNAPSHOT_DIFF_PATH}?${query}`, { timeoutMs: TIMEOUT_SNAPSHOT })
+      const diffText = text(rec(res)?.diff_text) ?? ''
+      body = diffText === '' ? '_这次提交没有可显示的 diff_' : codeFence(truncate(diffText, SNAPSHOT_DIFF_MAX), 'diff')
+    } catch (error) {
+      body = `查不到这次变更的 diff：${errorMessage(error)}`
+    }
+  } else if (item.kind === 'edit' && item.oldText !== undefined && item.newText !== undefined) {
+    const oldLines = item.oldText.split('\n').map((line) => `- ${line}`)
+    const newLines = item.newText.split('\n').map((line) => `+ ${line}`)
+    body = codeFence(['--- 修改前', '+++ 修改后', ...oldLines, ...newLines].join('\n'), 'diff')
+  } else if (item.content !== undefined) {
+    body = codeFence(item.content, 'text')
+    if (item.tool === 'openviking_remember') {
+      body += '\n\n_已提交后台抽取，最终写入以会话提交后的变更为准。_'
+    }
+  } else if (item.kind === 'del') {
+    body = item.uri === undefined ? '已提交删除' : `已从 OpenViking 删除：\n\n\`${item.uri}\``
+  }
+  /** @type {DetailViewData} */
+  const detail = {
+    title: truncate(titleText, 200),
+    badges: [{ text: ACTIVITY_LABELS[item.kind], tone: ACTIVITY_TONES[item.kind] }],
+    fields,
+    body,
+  }
+  if (item.uri !== undefined) detail.subtitle = truncate(item.uri, 300)
+  return detail
+}
+
 // ---------- 取数 ----------
 
 /**
@@ -1173,17 +1883,16 @@ async function reportStatus(line) {
 // ---------- 各视图的数据 ----------
 
 /**
- * 搜索结果视图。
+ * 搜索结果页：顶部切换按钮 + 结果列表。
  * @param {Record<string, string>} params
- * @returns {Promise<ListViewData>}
+ * @returns {Promise<import('../index').PageViewData>}
  */
 async function resultsData(params) {
   const rawQ = params.q
   const q = normalizeQuery(typeof rawQ === 'string' ? rawQ : '')
   if (q === '') {
     return {
-      rows: [],
-      empty: { title: '先输入关键词', description: '在搜索表单里填关键词再提交' },
+      blocks: [tabBlock('search'), emptyBlock('先输入关键词', '在搜索表单里填关键词再提交')],
     }
   }
   const scope = normalizeScope(params.scope)
@@ -1193,19 +1902,19 @@ async function resultsData(params) {
     await kettu.call('storage.set', RESULTS_KEY, saved)
     return {
       scope: [`搜索「${truncate(q, 30)}」`, SCOPE_LABELS[scope]],
-      rows: saved.map(rowOf),
-      empty: { title: '没找到相关记忆', description: '换个关键词或范围试试' },
+      blocks: [
+        tabBlock('search'),
+        listBlock(saved.map(rowOf), { title: '没找到相关记忆', description: '换个关键词或范围试试' }),
+      ],
     }
   } catch (error) {
     if (errorStatus(error) === 400) {
       return {
-        rows: [],
-        empty: { title: '没找到相关记忆', description: '换个关键词或范围试试' },
+        blocks: [tabBlock('search'), emptyBlock('没找到相关记忆', '换个关键词或范围试试')],
       }
     }
     return {
-      rows: [],
-      empty: { title: '查不到结果', description: errorMessage(error) },
+      blocks: [tabBlock('search'), emptyBlock('查不到结果', errorMessage(error))],
     }
   }
 }
@@ -1277,19 +1986,21 @@ async function memoryData(params) {
 }
 
 /**
- * 记忆总览视图：层级列表（顶层 / 分组行 / 树形缩进子项），子项计数在徽标、条形图 + 百分比在行末。
- * @returns {Promise<ListViewData>}
+ * 记忆总览页：顶部切换按钮 + 层级列表。
+ * @returns {Promise<import('../index').PageViewData>}
  */
 async function overviewData() {
   try {
     const stats = overviewRows(await request(STATS_PATH, { timeoutMs: TIMEOUT_STATS }))
     await reportStatus(`记忆 ${stats.total} 条`)
-    return { scope: ['记忆总览'], rows: stats.rows, empty: { title: '没有总览数据' } }
+    return {
+      scope: ['记忆总览'],
+      blocks: [tabBlock('overview'), listBlock(stats.rows, { title: '没有总览数据' })],
+    }
   } catch (error) {
     return {
       scope: ['记忆总览'],
-      rows: [],
-      empty: { title: '查不到总览', description: errorMessage(error) },
+      blocks: [tabBlock('overview'), emptyBlock('查不到总览', errorMessage(error))],
     }
   }
 }
@@ -1333,12 +2044,14 @@ async function savedMention(item) {
 
 // ---------- 事件接线 ----------
 
-kettu.on('view.data', async ({ view, params }) => {
+kettu.on('view.data', async ({ view, params, context }) => {
   if (view === 'search') return formData()
   if (view === 'results') return resultsData(params)
   if (view === 'tree') return treeData(params)
   if (view === 'memory') return memoryData(params)
   if (view === 'overview') return overviewData()
+  if (view === 'activity') return activityData(context)
+  if (view === 'activity-detail') return activityDetailData(params, context)
   return undefined
 })
 
@@ -1394,6 +2107,19 @@ kettu.on('mention.content', async ({ source, item }) => {
 })
 
 exports.__internals = {
+  tabBlock,
+  ovToolAction,
+  parseToolInput,
+  outputUris,
+  toolActivityItems,
+  sessionProbes,
+  queryString,
+  formatClock,
+  formatStamp,
+  codeFence,
+  activityRowOf,
+  activityItemOf,
+  toolActivityOf,
   parseFind,
   compactEntries,
   rowOf,

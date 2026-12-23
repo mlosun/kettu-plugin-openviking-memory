@@ -2,8 +2,8 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "openviking-memory",
   "displayName": "OpenViking 记忆",
-  "version": "0.1.0",
-  "description": "非官方插件：在 Kettu 里搜索、浏览 OpenViking 记忆并读取全文，也可在输入框 @ 提及把记忆交给 agent。",
+  "version": "0.2.0",
+  "description": "非官方插件：在 Kettu 里搜索、浏览、读取 OpenViking 记忆，查看当前会话对记忆的查/读/增/改/删（活动页），并可在输入框 @ 提及把记忆交给 agent。",
   "license": "MIT",
   "extensions": {
     "sh.kettu": {
@@ -13,14 +13,17 @@
         "en": "OpenViking Memory"
       },
       "description": {
-        "zh-CN": "非官方插件：搜索、浏览 OpenViking 记忆与全文；输入框 @ 提及可把一条记忆附给 agent。",
-        "en": "Unofficial plugin: search and read OpenViking memories; mention one with @ to attach it to a message."
+        "zh-CN": "非官方插件：搜索、浏览 OpenViking 记忆与全文；侧边栏活动页查看当前会话对记忆的查/读/增/改/删；输入框 @ 提及可把一条记忆附给 agent。",
+        "en": "Unofficial plugin: search and read OpenViking memories; an Activity pane shows what this session searched, read, added, edited or deleted; mention one with @ to attach it to a message."
       },
+      "kettu": ">=0.1.98",
       "script": "./sh.kettu/main.js",
       "api": 1,
       "permissions": [
         "network.custom",
-        "prompt.attach"
+        "prompt.attach",
+        "sessions.summary",
+        "sessions.content"
       ],
       "settings": [
         {
@@ -125,21 +128,20 @@
       "views": [
         {
           "id": "search",
-          "kind": "form",
+          "kind": "page",
           "title": {
-            "zh-CN": "OpenViking 记忆",
-            "en": "OpenViking Memory"
+            "zh-CN": "搜索",
+            "en": "Search"
           },
           "description": {
-            "zh-CN": "搜索并查看 OpenViking 记忆：关键词搜索、记忆树与总览",
-            "en": "Search and browse OpenViking memories: keyword search, memory tree and overview"
+            "zh-CN": "关键词搜索 OpenViking 记忆",
+            "en": "Keyword search over OpenViking memories"
           },
-          "icon": "search",
-          "pane": true
+          "icon": "search"
         },
         {
           "id": "results",
-          "kind": "list",
+          "kind": "page",
           "title": {
             "zh-CN": "搜索结果",
             "en": "Search results"
@@ -148,7 +150,7 @@
         },
         {
           "id": "tree",
-          "kind": "list",
+          "kind": "page",
           "title": {
             "zh-CN": "记忆树",
             "en": "Memory tree"
@@ -169,15 +171,37 @@
         },
         {
           "id": "overview",
-          "kind": "list",
+          "kind": "page",
           "title": {
-            "zh-CN": "记忆总览",
-            "en": "Memory overview"
+            "zh-CN": "总览",
+            "en": "Overview"
           },
           "icon": "chart",
           "description": {
             "zh-CN": "按条形图看记忆分类、热度与访问情况（悬停行有说明）",
             "en": "Bar-chart view of memory categories, hotness and staleness (hover a row for notes)"
+          }
+        },
+        {
+          "id": "activity",
+          "kind": "page",
+          "title": {
+            "zh-CN": "OpenViking 记忆",
+            "en": "OpenViking Memory"
+          },
+          "description": {
+            "zh-CN": "当前会话对 OpenViking 记忆的查、读、增、改、删",
+            "en": "What this session read, searched, added, edited or deleted in OpenViking"
+          },
+          "icon": "clock",
+          "pane": true
+        },
+        {
+          "id": "activity-detail",
+          "kind": "detail",
+          "title": {
+            "zh-CN": "活动详情",
+            "en": "Activity details"
           }
         }
       ],
