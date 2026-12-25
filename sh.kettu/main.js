@@ -8,6 +8,8 @@ const DEFAULT_URL = 'http://127.0.0.1:1933'
 const FIND_PATH = '/api/v1/search/find'
 const READ_PATH = '/api/v1/content/read'
 const STATS_PATH = '/api/v1/stats/memories'
+const STATS_CACHE_KEY = 'stats:cache'
+const STATS_CACHE_TTL = 60_000
 const FS_LS_PATH = '/api/v1/fs/ls'
 const MENTION_TARGET_URI = 'viking://~/memories'
 const SCOPE_ROOTS = ['viking://', 'viking://~/', 'viking://~/memories']
@@ -2106,12 +2108,81 @@ async function memoryData(params) {
 }
 
 /**
+ * 最近一次取到的总览统计与在途请求：内存热缓存 + 本地持久缓存（重启后先显旧值再刷新）。
+ * @type {{ at: number, result: Record<string, unknown> } | null}
+ */
+let statsCache = null
+/** @type {Promise<Record<string, unknown>> | null} */
+let statsPending = null
+
+/**
+ * 调 `/stats/memories`，合并并发请求并写入缓存（落 storage 供下次启动先显示旧值）。
+ * @returns {Promise<Record<string, unknown>>}
+ */
+function fetchOverviewStats() {
+  if (statsPending !== null) return statsPending
+  statsPending = request(STATS_PATH, { timeoutMs: TIMEOUT_STATS })
+    .then(async (raw) => {
+      const result = rec(raw)
+      if (result === null) throw new Error('OpenViking 返回的内容看不懂')
+      statsCache = { at: Date.now(), result }
+      try {
+        await kettu.call('storage.set', STATS_CACHE_KEY, statsCache)
+      } catch {
+        // 缓存写失败不影响本次显示
+      }
+      return result
+    })
+    .finally(() => {
+      statsPending = null
+    })
+  return statsPending
+}
+
+/**
+ * 读缓存（内存没有就读 storage 的旧值）；过期数据先显示，后台刷新到新结果再 views.refresh。
+ * @returns {Promise<{ total: number, blocks: import('../index').PageBlock[] }>}
+ */
+async function overviewStats() {
+  if (statsCache === null) {
+    try {
+      const stored = rec(await kettu.call('storage.get', STATS_CACHE_KEY))
+      const result = rec(stored?.result)
+      const at = num(stored?.at)
+      if (result !== null && at !== null) statsCache = { at, result }
+    } catch {
+      // 读不到缓存就当没有
+    }
+  }
+  const now = Date.now()
+  if (statsCache !== null && now - statsCache.at < STATS_CACHE_TTL) {
+    return overviewBlocks(statsCache.result)
+  }
+  if (statsCache !== null) {
+    const oldResult = statsCache.result
+    const stats = overviewBlocks(oldResult)
+    if (statsPending === null) {
+      fetchOverviewStats()
+        .then((result) => {
+          if (JSON.stringify(result) !== JSON.stringify(oldResult)) {
+            return kettu.call('views.refresh', { view: 'overview', params: {} })
+          }
+          return undefined
+        })
+        .catch(() => {})
+    }
+    return stats
+  }
+  return overviewBlocks(await fetchOverviewStats())
+}
+
+/**
  * 记忆总览页：顶部切换按钮 + 指标卡 + 原生图表。
  * @returns {Promise<import('../index').PageViewData>}
  */
 async function overviewData() {
   try {
-    const stats = overviewBlocks(await request(STATS_PATH, { timeoutMs: TIMEOUT_STATS }))
+    const stats = await overviewStats()
     await reportStatus(`记忆 ${stats.total} 条`)
     return {
       scope: ['记忆总览'],

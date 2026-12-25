@@ -890,8 +890,8 @@ test('view.data memory：整篇超过 256 KB 时退回只读前 400 行并注明
   assert.equal(view.title, 'kettu')
 })
 
-test('view.data overview：指标卡 + 图表，设 status 行（同文案不重复）', async () => {
-  const { state, emit } = loadPlugin({ fetch: () => ok(STATS) })
+test('view.data overview：指标卡 + 图表，60 秒内复用缓存，设 status 行（同文案不重复）', async () => {
+  const { state, calls, emit } = loadPlugin({ fetch: () => ok(STATS) })
   const view = await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
   assert.deepEqual(view.scope, ['记忆总览'])
   assert.deepEqual(
@@ -908,8 +908,37 @@ test('view.data overview：指标卡 + 图表，设 status 行（同文案不重
   assert.equal(view.body, undefined)
   assert.equal(view.fields, undefined)
   assert.deepEqual(state.status, ['记忆 7173 条'])
-  await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
+  const again = await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
+  assert.deepEqual(again.blocks, view.blocks)
   assert.deepEqual(state.status, ['记忆 7173 条'])
+  assert.equal(calls.filter(([n]) => n === 'network.fetch').length, 1)
+})
+
+test('view.data overview：先用旧缓存秒开，后台刷新到新值后 views.refresh', async () => {
+  let fetchCount = 0
+  const { state, calls, emit } = loadPlugin({
+    fetch: () => {
+      fetchCount += 1
+      return ok({ ...STATS, total_memories: 7200 })
+    },
+  })
+  state.storage.set('stats:cache', {
+    at: Date.now() - 120_000,
+    result: { ...STATS, total_memories: 7173 },
+  })
+  const stale = await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
+  assert.equal(blockOf(stale, 'stats').items[0].value, 7173)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(fetchCount, 1)
+  assert.deepEqual(calls.find(([n]) => n === 'views.refresh'), [
+    'views.refresh',
+    { view: 'overview', params: {} },
+  ])
+  const fresh = await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
+  assert.equal(blockOf(fresh, 'stats').items[0].value, 7200)
+  assert.equal(fetchCount, 1)
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(calls.filter(([n]) => n === 'views.refresh').length, 1)
 })
 
 test('view.data overview：接口出错给空状态和文案', async () => {

@@ -50,6 +50,8 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
     - 没有正数分类 / 热度和为 0 时省略对应图表，不塞空图；没有悬停说明、没有解释段落；
       指标卡百分比文字按四舍五入（`shareText`：0 为 `0%`，0 < x < 1% 为 `<1%`，total 为 0 时 `0%`）
     - 请求失败 → 空状态「查不到总览」+ 错误文案 + `alert` 图标 +「重试」按钮（`view.action: retry` 调 `views.refresh`）
+    - 统计缓存：`/stats/memories` 响应存模块内存 + `storage` 的 `stats:cache`（`{ at, result }`），60 秒内重开直接复用；
+      过期或重启后先用旧结果渲染，后台并发合并请求刷新（`statsPending` 单飞），值变化才调 `views.refresh`（`view: overview, params: {}`）
 5. **记忆树**（`tree`，page）：`GET /api/v1/fs/ls?uri=…&limit=200` 从设置 `treeRoot` 选的那层开始
    （`treeRoot` 三档：`viking://` 整个 / `viking://~/` 个人区 / `viking://~/memories` 我的记忆（默认），`treeRootSetting` 校验非法值退回默认）逐层浏览（不分页）：
    目录行 → `tree`；文件行 → `memory`；`scope` 显示 `viking://` + 路径最后 3 段；文件行末显示大小（B/KB/MB）；
