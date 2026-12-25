@@ -46,7 +46,7 @@ Kettu 插件：在 Kettu 里**搜索、浏览、读取 OpenViking 记忆**，并
   1. 工具调用层面：用 `sessions.read({ tools: true })` 读本会话最近最多 100 轮的工具调用，筛出 `openviking_*`：
      `read` → 读取；`search` / `grep` / `glob` / `list` / `tree` → 查询；`edit` / `write(mode≠create)` → 修改；
      `write(mode=create)` / `remember` → 新增；`forget` / `forget_memory` → 删除（失败/取消的调用跳过，`health` 等不认）。
-  2. 会话提交后自动抽取的增改删：先用本会话的用户发言片段当探针（最多 4 条；一条用户文字都没有时才退回工具入参片段），在 `mod_time` 不早于会话创建前 5 分钟、最多 12 个 OV 候选会话里（按与会话最近更新时间的接近程度排序）用 `/api/v1/sessions/history` 搜到对应的 OV 会话（匹配结果存 `storage` 的 `activity:match`），
+  2. 会话提交后自动抽取的增改删：先用本会话的用户发言片段当探针（最多 4 条；一条用户文字都没有时才退回工具入参片段），在 `mod_time` 不早于会话创建前 5 分钟、最多 12 个 OV 候选会话里（按与会话最近更新时间的接近程度排序）用 `/api/v1/sessions/history` 搜到对应的 OV 会话（同一候选的探针并行发；匹配结果与 60 秒未命中缓存存 `storage` 的 `activity:match`，新轮次会重新匹配），
      再用 `/api/v1/snapshot/log`（`paths` 为 `<用户根>/memories`，每页 100 条、最多 5 页共 500 条）筛出提交信息里带 `sessions/<ov会话 id>` 的提交（最多 20 个），
      逐个查 `/api/v1/snapshot/diff-paths` 得到新增 / 修改 / 删除的文件清单。
   点一行进 `活动详情`：读取给记忆全文（当前内容，同样拆 frontmatter、长度上限 2 万字）；查询给命中的 URI 清单；

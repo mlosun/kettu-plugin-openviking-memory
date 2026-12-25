@@ -36,6 +36,8 @@ const SNAPSHOT_DIFF_MAX = 12_000
 const TIMEOUT_ACTIVITY = 8_000
 const TIMEOUT_SNAPSHOT = 8_000
 const ACTIVITY_BUDGET = 18_000
+const ACTIVITY_MISS_TTL = 60_000
+const ACTIVITY_DIFF_PARALLEL = 4
 /** @type {Record<ActivityKind, string>} */
 const ACTIVITY_LABELS = { read: '读取', query: '查询', add: '新增', edit: '修改', del: '删除' }
 /** @type {Record<ActivityKind, ViewBadge['tone']>} */
@@ -1507,6 +1509,19 @@ async function matchOvSession(session, turns) {
     const sid = text(cached.sid)
     const memoriesRoot = text(cached.memoriesRoot)
     if (sid !== null && memoriesRoot !== null) return { sid, memoriesRoot }
+    const newestTurn = turns.length > 0 ? turns[turns.length - 1] : null
+    const turnNumber = num(newestTurn?.number)
+    const updatedAt = num(session.updatedAt)
+    const seenAt = num(cached.at)
+    if (
+      cached.miss === true &&
+      num(cached.turn) === turnNumber &&
+      num(cached.updatedAt) === updatedAt &&
+      seenAt !== null &&
+      Date.now() - seenAt < ACTIVITY_MISS_TTL
+    ) {
+      return null
+    }
   }
   const list = await request(SESSIONS_LIST_PATH, { timeoutMs: TIMEOUT_ACTIVITY })
   if (!Array.isArray(list)) return null
@@ -1529,22 +1544,32 @@ async function matchOvSession(session, turns) {
   const deadline = Date.now() + ACTIVITY_BUDGET
   for (const candidate of candidates.slice(0, ACTIVITY_MAX_CANDIDATES)) {
     if (Date.now() > deadline) break
-    for (const probe of probes) {
-      if (Date.now() > deadline) break
-      const result = await request(SESSIONS_HISTORY_PATH, {
-        method: 'POST',
-        body: { action: 'search', session: candidate.sid, query: probe, limit: 1 },
-        timeoutMs: TIMEOUT_ACTIVITY,
-      })
-      const content = rec(result)?.text
-      if (typeof content === 'string' && /[1-9]\d* matching line/.test(content)) {
-        const root = candidate.uri.replace(/\/sessions\/[^/]+\/?$/, '')
-        const found = { sid: candidate.sid, memoriesRoot: `${root}/memories` }
-        await kettu.call('storage.set', ACTIVITY_MATCH_KEY, { sessionId: session.id, ...found })
-        return found
-      }
+    const matched = await Promise.all(
+      probes.map(async (probe) => {
+        const result = await request(SESSIONS_HISTORY_PATH, {
+          method: 'POST',
+          body: { action: 'search', session: candidate.sid, query: probe, limit: 1 },
+          timeoutMs: TIMEOUT_ACTIVITY,
+        })
+        const content = rec(result)?.text
+        return typeof content === 'string' && /[1-9]\d* matching line/.test(content)
+      }),
+    )
+    if (matched.some(Boolean)) {
+      const root = candidate.uri.replace(/\/sessions\/[^/]+\/?$/, '')
+      const found = { sid: candidate.sid, memoriesRoot: `${root}/memories` }
+      await kettu.call('storage.set', ACTIVITY_MATCH_KEY, { sessionId: session.id, ...found })
+      return found
     }
   }
+  const newestTurn = turns.length > 0 ? turns[turns.length - 1] : null
+  await kettu.call('storage.set', ACTIVITY_MATCH_KEY, {
+    sessionId: session.id,
+    miss: true,
+    turn: num(newestTurn?.number),
+    updatedAt: num(session.updatedAt),
+    at: Date.now(),
+  })
   return null
 }
 
@@ -1590,10 +1615,13 @@ async function autoActivityItems(ov, sinceMs) {
   }
   /** @type {ActivityItem[]} */
   const items = []
-  for (const commit of commits) {
-    if (Date.now() > deadline) break
+  /**
+   * @param {Record<string, unknown>} commit
+   * @returns {Promise<ActivityItem[]>}
+   */
+  const changesOf = async (commit) => {
     const oid = text(commit.oid)
-    if (oid === null) continue
+    if (oid === null) return []
     const parents = Array.isArray(commit.parents) ? commit.parents : []
     const from = parents.length > 0 ? text(parents[0]) ?? undefined : undefined
     const changed = await request(
@@ -1601,9 +1629,11 @@ async function autoActivityItems(ov, sinceMs) {
       { timeoutMs: TIMEOUT_SNAPSHOT },
     )
     const changes = rec(changed)?.changes
-    if (!Array.isArray(changes)) continue
+    if (!Array.isArray(changes)) return []
     const seconds = num(rec(commit.committer)?.time_seconds)
     const timeMs = seconds === null ? undefined : seconds * 1000
+    /** @type {ActivityItem[]} */
+    const batch = []
     for (const rawChange of changes) {
       const change = rec(rawChange)
       if (!change) continue
@@ -1612,8 +1642,18 @@ async function autoActivityItems(ov, sinceMs) {
       if (uri === null || type === null) continue
       const kind = type === 'added' ? 'add' : type === 'modified' ? 'edit' : type === 'deleted' ? 'del' : null
       if (kind === null) continue
-      items.push({ id: '', kind, source: 'auto', uri, title: truncate(filenameOf(uri), MAX_TITLE), commit: oid, from, timeMs })
-      if (items.length >= ACTIVITY_MAX_ROWS) return items
+      batch.push({ id: '', kind, source: 'auto', uri, title: truncate(filenameOf(uri), MAX_TITLE), commit: oid, from, timeMs })
+    }
+    return batch
+  }
+  for (let i = 0; i < commits.length; i += ACTIVITY_DIFF_PARALLEL) {
+    if (Date.now() > deadline) break
+    const groups = await Promise.all(commits.slice(i, i + ACTIVITY_DIFF_PARALLEL).map(changesOf))
+    for (const group of groups) {
+      for (const item of group) {
+        items.push(item)
+        if (items.length >= ACTIVITY_MAX_ROWS) return items
+      }
     }
   }
   return items

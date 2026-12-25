@@ -1692,6 +1692,52 @@ test('activity-detail：查询给命中清单，工具 edit 给前后 diff', asy
   assert.equal(edit.body.includes('+ 新内容'), true)
 })
 
+test('activity：未匹配到 OV 会话时缓存 60 秒未命中，有新轮次再重试', async () => {
+  const turns = [...ACTIVITY_TURNS]
+  let sessionsListCalls = 0
+  let historyCalls = 0
+  const { emit, state } = loadPlugin({
+    turns,
+    fetch: (url) => {
+      const path = url.replace('http://127.0.0.1:1933', '')
+      if (path === '/api/v1/sessions') {
+        sessionsListCalls += 1
+        return ok([
+          {
+            session_id: 'ov-other',
+            uri: 'viking://user/mlosun/sessions/ov-other',
+            mod_time: '2026-12-23T08:00:00Z',
+          },
+        ])
+      }
+      if (path === '/api/v1/sessions/history') {
+        historyCalls += 1
+        return ok({ text: 'Search "x": No match' })
+      }
+      throw new Error(`unexpected fetch ${path}`)
+    },
+  })
+  const ask = () =>
+    emit('view.data', {
+      view: 'activity',
+      params: {},
+      locale: 'zh-CN',
+      context: { session: ACTIVITY_SESSION },
+    })
+  const first = await ask()
+  assert.equal(rowsOf(first).length, 3)
+  assert.equal(sessionsListCalls, 1)
+  assert.equal(historyCalls, 2)
+  assert.equal(state.storage.get('activity:match').miss, true)
+  await ask()
+  assert.equal(sessionsListCalls, 1)
+  assert.equal(historyCalls, 2)
+  turns.push({ number: 3, agent: 'pi', user: '新的一轮', assistant: '', tools: [] })
+  await ask()
+  assert.equal(sessionsListCalls, 2)
+  assert.equal(historyCalls, 5)
+})
+
 test('activity：OV 侧出错时仍显示工具调用层，不整页报错', async () => {
   const { emit } = loadPlugin({
     turns: ACTIVITY_TURNS,
