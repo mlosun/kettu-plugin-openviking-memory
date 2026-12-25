@@ -1707,7 +1707,6 @@ async function activityData(context) {
         level: 2,
         icon: 'clock',
         text: '本会话活动',
-        description: `共 ${all.length} 条`,
         badges,
       },
       listBlock(all.map((item) => activityRowOf(item, sessionId)), { title: '这个会话里还没有 OpenViking 活动' }),

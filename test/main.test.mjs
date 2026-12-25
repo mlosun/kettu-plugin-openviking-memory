@@ -1499,7 +1499,6 @@ test('activity：合并本会话工具调用与会话提交后自动抽取的变
     level: 2,
     icon: 'clock',
     text: '本会话活动',
-    description: '共 6 条',
     badges: [
       { text: '查询 1', tone: 'info' },
       { text: '读取 1', tone: 'info' },
