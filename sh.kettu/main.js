@@ -991,6 +991,22 @@ function abstractText(raw) {
   return truncate(raw.replace(/\s+/g, ' ').trim(), MAX_SUMMARY)
 }
 
+const BUILTIN_MEMORY_DIRS = new Set(['preferences', 'entities', 'events', 'cases', 'trajectories', 'experiences'])
+const BUILTIN_MEMORY_FILES = new Set(['profile.md', 'identity.md', 'soul.md'])
+
+/**
+ * 是否是 OpenViking 内置记忆骨架的根目录/根文件（只认 memories 下直接一层）。
+ * @param {string} uri
+ * @param {boolean} isDir
+ * @returns {boolean}
+ */
+function builtinMemoryOf(uri, isDir) {
+  const match = /^viking:\/\/(?:~|user\/[^/]+(?:\/peers\/[^/]+)?)\/memories\/([^/]+)$/.exec(uri)
+  if (match === null) return false
+  const name = uriTail(uri)
+  return isDir ? BUILTIN_MEMORY_DIRS.has(name) : BUILTIN_MEMORY_FILES.has(name)
+}
+
 /**
  * 文件大小：`512 B` / `2.8 KB` / `1.2 MB`。
  * @param {number} bytes
@@ -1027,6 +1043,7 @@ async function treeRow(item, index) {
       },
     ],
   }
+  if (builtinMemoryOf(uri, isDir)) row.badges = [{ text: '内置', tone: 'neutral' }]
   if (summary !== '') row.subtitle = summary
   const size = num(item.size)
   if (!isDir && size !== null && size >= 0) row.end = formatBytes(size)
@@ -2331,6 +2348,7 @@ exports.__internals = {
   skillNameOf,
   overviewBlocks,
   shareText,
+  builtinMemoryOf,
   treeRow,
   treeScope,
   treeParams,

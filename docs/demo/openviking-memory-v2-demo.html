@@ -331,8 +331,8 @@
   const TREE_ROOT = 'viking://~/memories'
   const TREE = {
     'viking://~/memories': [
-      { type: 'dir', name: 'entities', desc: '人物、软件与项目实体', uri: 'viking://~/memories/entities' },
-      { type: 'dir', name: 'events', desc: '按日期归档的事件记录', uri: 'viking://~/memories/events' },
+      { type: 'dir', name: 'entities', desc: '人物、软件与项目实体', uri: 'viking://~/memories/entities', builtin: true },
+      { type: 'dir', name: 'events', desc: '按日期归档的事件记录', uri: 'viking://~/memories/events', builtin: true },
       { type: 'file', name: 'kettu.md', desc: '桌面端 AI 工作台应用', uri: 'viking://~/memories/entities/工具/kettu.md' }
     ],
     'viking://~/memories/entities': [
@@ -691,7 +691,7 @@
       const action = it.type === 'dir' ? 'open-dir' : 'open-memory'
       return '<div class="row"><button type="button" class="row-main" data-action="' + action + '" data-uri="' + escapeAttr(it.uri) + '">' +
         ic(it.type === 'dir' ? 'folder' : 'file', 16) +
-        '<span class="row-text"><span class="row-title"><span class="t">' + it.name + '</span></span>' +
+        '<span class="row-text"><span class="row-title"><span class="t">' + it.name + '</span>' + (it.builtin ? '<span class="badge neutral">内置</span>' : '') + '</span>' +
         '<span class="row-sub">' + it.desc + '</span></span>' +
         (it.type === 'dir' ? '<span class="chev">' + ic('back', 13).replace('M15 5l-7 7 7 7', 'M9 5l7 7-7 7') + '</span>' : '<span class="row-end">2 KB</span>') +
         '</button></div>'

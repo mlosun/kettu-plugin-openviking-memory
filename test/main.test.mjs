@@ -756,6 +756,7 @@ test('view.data tree：从 viking:// 根列目录、目录再进、文件进详�
   assert.equal(dir.title, 'cases')
   assert.equal(dir.icon, 'folder')
   assert.equal(dir.subtitle, '本目录为案例库 第二行')
+  assert.deepEqual(dir.badges, [{ text: '内置', tone: 'neutral' }])
   assert.deepEqual(dir.actions, [
     {
       id: 'open',
@@ -766,6 +767,7 @@ test('view.data tree：从 viking:// 根列目录、目录再进、文件进详�
   assert.equal(file.title, 'profile.md')
   assert.equal(file.icon, 'file')
   assert.equal(file.subtitle, '# mlosun - 已婚，有一子')
+  assert.deepEqual(file.badges, [{ text: '内置', tone: 'neutral' }])
   assert.equal(file.end, '5.5 KB')
   assert.deepEqual(file.actions, [
     {
@@ -803,6 +805,27 @@ test('view.data tree：从 viking:// 根列目录、目录再进、文件进详�
   })
 })
 
+test('builtinMemoryOf：只标内置记忆骨架的根目录 / 根文件（含 peer），自定义与嵌套不标', () => {
+  const { plugin } = loadPlugin()
+  const { builtinMemoryOf } = plugin.__internals
+  for (const name of ['preferences', 'entities', 'events', 'cases', 'trajectories', 'experiences']) {
+    assert.equal(builtinMemoryOf(`viking://user/mlosun/memories/${name}`, true), true, name)
+  }
+  assert.equal(builtinMemoryOf('viking://~/memories/entities', true), true)
+  assert.equal(
+    builtinMemoryOf('viking://user/mlosun/peers/cnb.cool-mlosun-self-obsidian/memories/events', true),
+    true,
+  )
+  for (const name of ['profile.md', 'identity.md', 'soul.md']) {
+    assert.equal(builtinMemoryOf(`viking://user/mlosun/memories/${name}`, false), true, name)
+  }
+  assert.equal(builtinMemoryOf('viking://user/mlosun/memories/custom', true), false)
+  assert.equal(builtinMemoryOf('viking://user/mlosun/memories/cases/2026', true), false)
+  assert.equal(builtinMemoryOf('viking://user/mlosun/memories/soul.md', true), false)
+  assert.equal(builtinMemoryOf('viking://user/mlosun/memories/cases', false), false)
+  assert.equal(builtinMemoryOf('viking://resources/openviking/memories/events', true), false)
+})
+
 test('view.data tree：超长 uri（>200 字）改存短 id，memory 视图也能按 node 打开', async () => {
   const longUri = `viking://resources/${'长'.repeat(200)}/doc.md`
   const { state, emit } = loadPlugin({
@@ -810,6 +833,7 @@ test('view.data tree：超长 uri（>200 字）改存短 id，memory 视图也�
   })
   const tree = await emit('view.data', { view: 'tree', params: {}, locale: 'zh-CN' })
   assert.deepEqual(rowsOf(tree)[0].actions[0].open, { view: 'memory', params: { node: 'abcd1234' } })
+  assert.equal(rowsOf(tree)[0].badges, undefined)
   assert.equal(state.storage.get('tree:abcd1234'), longUri)
 
   const view = await emit('view.data', {

@@ -63,6 +63,7 @@ Kettu 插件：在 Kettu 里**搜索、浏览、读取 OpenViking 记忆**，并
   含 NUL 字节的二进制文件（比如树里点到的图片）不给展示，提示「这个文件不是文本，读不了」
 - **记忆树**：从设置 `记忆树根目录` 选的那层开始（默认 `我的记忆`，即 `viking://~/memories`；选 `整个 OpenViking` 时从 `viking://` 根列 `user/` `resources/` `system/`）逐层列目录（最多 200 条，不分页）：
   目录再进一层，文件点开同一个详情视图；文件行末显示大小；顶栏 `scope` 显示 `viking://` + 路径最后 3 段。
+  OpenViking 内置记忆骨架（`memories/` 下直接一层的 `preferences/`、`entities/`、`events/`、`cases/`、`trajectories/`、`experiences/` 与 `profile.md`、`identity.md`、`soul.md`）行标题旁显示 `内置` 徽标；自定义目录/文件和更深层内容不标。
   没有可点的面包屑（Kettu 顶栏文字不能点，也不另画祖先行），回上一层用 Kettu 自带的返回箭头。
   超过 Kettu 200 字参数上限的 uri 会存成短 id `node`（storage 的 `tree:<hex>`，保留最近 100 条）；失效时给空状态「这个目录记录已过期」+「回到记忆树根目录」按钮（读取失败给「重试」+「回到记忆树根目录」）
 - **总览**：**指标卡 + Kettu 原生图表**（不再用字符条形图）：
