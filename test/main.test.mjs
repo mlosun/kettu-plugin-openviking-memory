@@ -805,25 +805,42 @@ test('view.data tree：从 viking:// 根列目录、目录再进、文件进详�
   })
 })
 
-test('builtinMemoryOf：只标内置记忆骨架的根目录 / 根文件（含 peer），自定义与嵌套不标', () => {
+test('builtinVikingOf：标记 OpenViking 规范目录骨架与内置记忆，用户自定义和深层内容不标', () => {
   const { plugin } = loadPlugin()
-  const { builtinMemoryOf } = plugin.__internals
-  for (const name of ['preferences', 'entities', 'events', 'cases', 'trajectories', 'experiences']) {
-    assert.equal(builtinMemoryOf(`viking://user/mlosun/memories/${name}`, true), true, name)
+  const { builtinVikingOf } = plugin.__internals
+  for (const name of ['resources', 'system', 'user', 'agent']) {
+    assert.equal(builtinVikingOf(`viking://${name}`, true), true, name)
   }
-  assert.equal(builtinMemoryOf('viking://~/memories/entities', true), true)
+  for (const name of ['memories', 'peers', 'privacy', 'resources', 'sessions', 'skills', 'temp', 'tools']) {
+    assert.equal(builtinVikingOf(`viking://user/mlosun/${name}`, true), true, name)
+    assert.equal(builtinVikingOf(`viking://~/${name}`, true), true, `~/${name}`)
+  }
+  for (const name of ['preferences', 'entities', 'events', 'cases', 'trajectories', 'experiences']) {
+    assert.equal(builtinVikingOf(`viking://user/mlosun/memories/${name}`, true), true, name)
+  }
+  assert.equal(builtinVikingOf('viking://~/memories/entities', true), true)
   assert.equal(
-    builtinMemoryOf('viking://user/mlosun/peers/cnb.cool-mlosun-self-obsidian/memories/events', true),
+    builtinVikingOf('viking://user/mlosun/peers/cnb.cool-mlosun-self-obsidian/memories/events', true),
+    true,
+  )
+  assert.equal(
+    builtinVikingOf('viking://user/mlosun/peers/cnb.cool-mlosun-self-obsidian/resources', true),
     true,
   )
   for (const name of ['profile.md', 'identity.md', 'soul.md']) {
-    assert.equal(builtinMemoryOf(`viking://user/mlosun/memories/${name}`, false), true, name)
+    assert.equal(builtinVikingOf(`viking://user/mlosun/memories/${name}`, false), true, name)
   }
-  assert.equal(builtinMemoryOf('viking://user/mlosun/memories/custom', true), false)
-  assert.equal(builtinMemoryOf('viking://user/mlosun/memories/cases/2026', true), false)
-  assert.equal(builtinMemoryOf('viking://user/mlosun/memories/soul.md', true), false)
-  assert.equal(builtinMemoryOf('viking://user/mlosun/memories/cases', false), false)
-  assert.equal(builtinMemoryOf('viking://resources/openviking/memories/events', true), false)
+  for (const name of ['skills', 'tools']) {
+    assert.equal(builtinVikingOf(`viking://agent/${name}`, true), true, `agent/${name}`)
+  }
+  assert.equal(builtinVikingOf('viking://user/mlosun', true), false)
+  assert.equal(builtinVikingOf('viking://resources/openviking', true), false)
+  assert.equal(builtinVikingOf('viking://user/mlosun/memories/custom', true), false)
+  assert.equal(builtinVikingOf('viking://user/mlosun/memories/cases/2026', true), false)
+  assert.equal(builtinVikingOf('viking://user/mlosun/memories/soul.md', true), false)
+  assert.equal(builtinVikingOf('viking://user/mlosun/memories/cases', false), false)
+  assert.equal(builtinVikingOf('viking://user/mlosun/memories/cases/2026/a.md', false), false)
+  assert.equal(builtinVikingOf('viking://resources/openviking/memories/events', true), false)
 })
 
 test('view.data tree：超长 uri（>200 字）改存短 id，memory 视图也能按 node 打开', async () => {

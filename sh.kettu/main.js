@@ -991,20 +991,58 @@ function abstractText(raw) {
   return truncate(raw.replace(/\s+/g, ' ').trim(), MAX_SUMMARY)
 }
 
+const BUILTIN_ROOT_DIRS = new Set(['resources', 'system', 'user', 'agent'])
+const BUILTIN_USER_DIRS = new Set(['memories', 'peers', 'privacy', 'resources', 'sessions', 'skills', 'temp', 'tools'])
+const BUILTIN_PEER_DIRS = new Set(['memories', 'resources'])
+const BUILTIN_AGENT_DIRS = new Set(['skills', 'tools'])
 const BUILTIN_MEMORY_DIRS = new Set(['preferences', 'entities', 'events', 'cases', 'trajectories', 'experiences'])
 const BUILTIN_MEMORY_FILES = new Set(['profile.md', 'identity.md', 'soul.md'])
 
 /**
- * 是否是 OpenViking 内置记忆骨架的根目录/根文件（只认 memories 下直接一层）。
+ * @param {string} name
+ * @param {boolean} isDir
+ * @returns {boolean}
+ */
+function builtinMemoryName(name, isDir) {
+  return isDir ? BUILTIN_MEMORY_DIRS.has(name) : BUILTIN_MEMORY_FILES.has(name)
+}
+
+/**
+ * `user/<id>` 下的相对路径是否属于 OpenViking 内置骨架（含 peer）。
+ * @param {string[]} rel
+ * @param {boolean} isDir
+ * @returns {boolean}
+ */
+function builtinUserRelative(rel, isDir) {
+  if (rel.length === 1) return isDir && BUILTIN_USER_DIRS.has(rel[0])
+  if (rel[0] === 'peers') {
+    if (rel.length === 3) return isDir && BUILTIN_PEER_DIRS.has(rel[2])
+    if (rel.length === 4 && rel[2] === 'memories') return builtinMemoryName(rel[3], isDir)
+    return false
+  }
+  if (rel[0] === 'memories' && rel.length === 2) return builtinMemoryName(rel[1], isDir)
+  return false
+}
+
+/**
+ * 是否是 OpenViking 内置目录 / 文件（按官方规范目录结构识别的固定名字，不标用户自建内容）。
  * @param {string} uri
  * @param {boolean} isDir
  * @returns {boolean}
  */
-function builtinMemoryOf(uri, isDir) {
-  const match = /^viking:\/\/(?:~|user\/[^/]+(?:\/peers\/[^/]+)?)\/memories\/([^/]+)$/.exec(uri)
-  if (match === null) return false
+function builtinVikingOf(uri, isDir) {
+  if (!uri.startsWith('viking://')) return false
+  const parts = uri.slice('viking://'.length).split('/').filter((part) => part !== '')
+  if (parts.length === 0) return false
   const name = uriTail(uri)
-  return isDir ? BUILTIN_MEMORY_DIRS.has(name) : BUILTIN_MEMORY_FILES.has(name)
+  if (parts.length === 1) return isDir && BUILTIN_ROOT_DIRS.has(name)
+  if (parts[0] === '~') return builtinUserRelative(parts.slice(1), isDir)
+  if (parts[0] === 'user') {
+    if (parts.length < 3) return false
+    return builtinUserRelative(parts.slice(2), isDir)
+  }
+  if (parts[0] === 'agent') return parts.length === 2 && isDir && BUILTIN_AGENT_DIRS.has(name)
+  return false
 }
 
 /**
@@ -1043,7 +1081,7 @@ async function treeRow(item, index) {
       },
     ],
   }
-  if (builtinMemoryOf(uri, isDir)) row.badges = [{ text: '内置', tone: 'neutral' }]
+  if (builtinVikingOf(uri, isDir)) row.badges = [{ text: '内置', tone: 'neutral' }]
   if (summary !== '') row.subtitle = summary
   const size = num(item.size)
   if (!isDir && size !== null && size >= 0) row.end = formatBytes(size)
@@ -2348,7 +2386,7 @@ exports.__internals = {
   skillNameOf,
   overviewBlocks,
   shareText,
-  builtinMemoryOf,
+  builtinVikingOf,
   treeRow,
   treeScope,
   treeParams,

@@ -55,7 +55,10 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
 5. **记忆树**（`tree`，page）：`GET /api/v1/fs/ls?uri=…&limit=200` 从设置 `treeRoot` 选的那层开始
    （`treeRoot` 三档：`viking://` 整个 / `viking://~/` 个人区 / `viking://~/memories` 我的记忆（默认），`treeRootSetting` 校验非法值退回默认）逐层浏览（不分页）：
    目录行 → `tree`；文件行 → `memory`；`scope` 显示 `viking://` + 路径最后 3 段；文件行末显示大小（B/KB/MB）；
-   `memories/` 下直接一层的 OpenViking 内置骨架（6 个内置记忆类型目录 + `profile.md` / `identity.md` / `soul.md`）在 `badges` 放 `{ text: '内置', tone: 'neutral' }`，自定义和更深层内容不标（`builtinMemoryOf`，支持 peer memories）；
+   OpenViking 官方规范目录结构里的固定骨架在 `badges` 放 `{ text: '内置', tone: 'neutral' }`（`builtinVikingOf`）：
+   根命名空间 `resources` / `system` / `user` / `agent`；用户根（`user/<id>` 或 `~`）下 `memories` / `peers` / `privacy` / `resources` / `sessions` / `skills` / `temp` / `tools`；
+   `agent` 下 `skills` / `tools`；`peers/<peer>` 下 `memories` / `resources`；`memories` 下直接一层的 6 个内置记忆类型目录与 `profile.md` / `identity.md` / `soul.md`。
+   用户自建目录/文件、资源里的具体内容与更深层目录不标；
    没有可点的面包屑（Kettu 顶栏 scope 不可点，也不画祖先行），回上层用 Kettu 自带返回箭头。
    uri 超过 200 字参数上限时改为短 id `node`：`tree:<hex>` 存 storage（保留最近 100 条，`pruneTreeRefs`），
    `tree` 与 `memory` 的 `view.data` 都支持 `params.node` 解析（`uriFromParams`）；失效的 node 给空状态「这个目录记录已过期」（`folder` 图标 +「回到记忆树根目录」`open: tree` 按钮）；
