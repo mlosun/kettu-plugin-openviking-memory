@@ -178,8 +178,8 @@
           },
           "icon": "chart",
           "description": {
-            "zh-CN": "按条形图看记忆分类、热度与访问情况（悬停行有说明）",
-            "en": "Bar-chart view of memory categories, hotness and staleness (hover a row for notes)"
+            "zh-CN": "指标卡与原生图表：记忆总数、最老记忆、7 天与 30 天未访问、分类分布与冷热分布",
+            "en": "Stat tiles and native charts: total memories, oldest, 7- and 30-day staleness, categories and hotness"
           }
         },
         {
@@ -190,8 +190,8 @@
             "en": "OpenViking Memory"
           },
           "description": {
-            "zh-CN": "当前会话对 OpenViking 记忆的查、读、增、改、删",
-            "en": "What this session read, searched, added, edited or deleted in OpenViking"
+            "zh-CN": "当前会话对 OpenViking 记忆的查、读、增、改、删，顶部汇总计数",
+            "en": "What this session read, searched, added, edited or deleted in OpenViking, with a count summary"
           },
           "icon": "clock",
           "pane": true

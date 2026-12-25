@@ -61,7 +61,6 @@ const TIMEOUT_MENTION_CONTENT = 4_500
 const TIMEOUT_STATS = 8_000
 const TIMEOUT_TREE = 8_000
 const TREE_LIMIT = 200
-const BAR_WIDTH = 10
 const INTERNAL_FILES = ['.abstract.md', '.overview.md']
 const GENERIC_HEADINGS = new Set([
   'summary',
@@ -134,8 +133,8 @@ const HOT_ORDER = [
 ]
 /** @type {[string, string][]} */
 const STALE_ORDER = [
-  ['not_accessed_7d', '超过 7 天'],
-  ['not_accessed_30d', '超过 30 天'],
+  ['not_accessed_7d', '7 天未访问'],
+  ['not_accessed_30d', '30 天未访问'],
 ]
 
 // ---------- 小工具 ----------
@@ -622,54 +621,56 @@ function mentionItems(entries) {
   })
 }
 /**
- * 十格条形（█ 已占、░ 未占）+ 占比文字；`total` 为 0 时全空。
+ * 占比文字（四舍五入到整数；小于 1% 时显示 <1%，总量为 0 时显示 0%）。
  * @param {number} count
  * @param {number} total
- * @returns {{ bar: string, text: string }}
+ * @returns {string}
  */
-function shareBar(count, total) {
+function shareText(count, total) {
   const pct = total > 0 ? (count / total) * 100 : 0
-  const filled = total > 0 && count > 0 ? Math.max(1, Math.min(BAR_WIDTH, Math.round(pct / 10))) : 0
-  const bar = `${'█'.repeat(filled)}${'░'.repeat(BAR_WIDTH - filled)}`
-  const text = pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`
-  return { bar, text }
+  if (pct <= 0) return '0%'
+  if (pct < 1) return '<1%'
+  return `${Math.round(pct)}%`
 }
 
 /**
- * 统计响应 → 总览行：顶层指标 / 分组行（带图标）/ 缩进子项（树形连接符 + 计数徽标 + 行末条形图，单行）。
+ * 统计响应 → 总览块：2×2 指标卡（总数 / 最老 / 7 天 / 30 天未访问）+ 分类环形图 + 冷热条形图。
+ * 没有数据的分组直接省掉，不让空图占位。
  * @param {unknown} result
- * @returns {{ total: number, rows: ViewRow[] }}
+ * @returns {{ total: number, blocks: import('../index').PageBlock[] }}
  */
-function overviewRows(result) {
+function overviewBlocks(result) {
   const root = rec(result)
   if (!root) throw new Error('OpenViking 返回的内容看不懂')
   const total = num(root.total_memories)
   if (total === null) throw new Error('OpenViking 返回的内容看不懂')
-  /** @type {ViewRow[]} */
-  const rows = [{ id: 'total', title: '记忆总数', end: String(total), icon: 'database' }]
-  let seq = 0
-  /**
-   * @param {Partial<ViewRow> & { title: string }} row
-   */
-  const push = (row) => {
-    seq += 1
-    rows.push({ id: `o${seq}`, ...row })
+
+  /** @type {import('../index').StatsBlock['items']} */
+  const metrics = [{ label: '记忆总数', value: total, icon: 'database' }]
+  /** @type {import('../index').PageBlock[]} */
+  const blocks = []
+
+  const stale = rec(root.staleness)
+  if (stale) {
+    const oldest = num(stale.oldest_memory_age_days)
+    if (oldest !== null) {
+      metrics.push({ label: '最老记忆', value: oldest, unit: '天前', icon: 'calendar' })
+    }
+    for (const [key, label] of STALE_ORDER) {
+      const count = num(stale[key])
+      if (count === null) continue
+      /** @type {import('../index').StatsBlock['items'][number]} */
+      const item = {
+        label,
+        value: count,
+        icon: 'clock',
+        note: `占全部 ${shareText(count, total)}`,
+      }
+      if (total > 0) item.progress = { done: count, total }
+      metrics.push(item)
+    }
   }
-  /**
-   * 缩进子项：`　　├ 事件`，计数放徽标，行末是十格条形图 + 右对齐百分比。
-   * @param {string} label
-   * @param {number} count
-   * @param {number} sum
-   * @param {boolean} last
-   */
-  const child = (label, count, sum, last) => {
-    const share = shareBar(count, sum)
-    push({
-      title: `\u3000\u3000${last ? '└' : '├'} ${label}`,
-      badges: [{ text: String(count), tone: 'neutral' }],
-      end: `${share.bar} ${share.text.padStart(4, ' ')}`,
-    })
-  }
+  blocks.push({ type: 'stats', items: metrics })
 
   const categories = rec(root.by_category)
   if (categories) {
@@ -688,53 +689,40 @@ function overviewRows(result) {
     }
     if (entries.length > 0) {
       entries.sort((a, b) => b[1] - a[1])
-      push({ title: '分类分布', icon: 'tag' })
-      entries.forEach(([key, count], index) => {
-        child(CATEGORY_LABELS[key] ?? key, count, total, index === entries.length - 1)
+      blocks.push({
+        type: 'chart',
+        chart: 'donut',
+        title: '分类分布',
+        labels: entries.map(([key]) => CATEGORY_LABELS[key] ?? key),
+        series: [{ name: '记忆总数', values: entries.map(([, count]) => count) }],
       })
     }
   }
 
   const hotness = rec(root.hotness_distribution)
   if (hotness) {
-    let hotTotal = 0
-    for (const [key] of HOT_ORDER) hotTotal += num(hotness[key]) ?? 0
-    if (hotTotal <= 0) hotTotal = total
     /** @type {[string, number][]} */
     const entries = []
+    let hotTotal = 0
     for (const [key, label] of HOT_ORDER) {
       const count = num(hotness[key])
-      if (count !== null) entries.push([label, count])
+      if (count === null) continue
+      entries.push([label, count])
+      hotTotal += count
     }
-    if (entries.length > 0) {
-      push({ title: '冷热分布', icon: 'chart' })
-      entries.forEach(([label, count], index) => {
-        child(label, count, hotTotal, index === entries.length - 1)
+    if (entries.length > 0 && hotTotal > 0) {
+      blocks.push({
+        type: 'chart',
+        chart: 'bar',
+        size: 'small',
+        title: '冷热分布',
+        labels: entries.map(([label]) => label),
+        series: [{ name: '条数', values: entries.map(([, count]) => count) }],
       })
     }
   }
 
-  const stale = rec(root.staleness)
-  if (stale) {
-    /** @type {[string, number][]} */
-    const entries = []
-    for (const [key, label] of STALE_ORDER) {
-      const count = num(stale[key])
-      if (count !== null) entries.push([label, count])
-    }
-    if (entries.length > 0) {
-      push({ title: '长期未访问', icon: 'clock' })
-      entries.forEach(([label, count], index) => {
-        child(label, count, total, index === entries.length - 1)
-      })
-    }
-    const oldest = num(stale.oldest_memory_age_days)
-    if (oldest !== null) {
-      push({ title: '最老记忆', end: `${oldest} 天前`, icon: 'calendar' })
-    }
-  }
-
-  return { total, rows }
+  return { total, blocks }
 }
 /**
  * 四个主页面顶部的切换按钮：活动 / 搜索 / 总览 / 记忆树；当前页那个是主按钮（激活态），其余描边。
@@ -761,13 +749,27 @@ function tabBlock(current) {
 }
 
 /**
- * 空状态块。
+ * 空状态块：标题 + 一句说明，可按场景补图标与下一步动作。
  * @param {string} title
  * @param {string} [description]
+ * @param {{ icon?: import('../index').ViewIcon, actions?: import('../index').ViewAction[] }} [options]
  * @returns {import('../index').PageBlock}
  */
-function emptyBlock(title, description) {
-  return description === undefined ? { type: 'empty', title } : { type: 'empty', title, description }
+function emptyBlock(title, description, options) {
+  /** @type {import('../index').EmptyBlock} */
+  const block = { type: 'empty', title }
+  if (description !== undefined) block.description = description
+  if (options?.icon !== undefined) block.icon = options.icon
+  if (options?.actions !== undefined) block.actions = options.actions
+  return block
+}
+
+/**
+ * 重试按钮：view.action 收到 retry 后调 views.refresh 重读当前页。
+ * @returns {import('../index').ViewAction}
+ */
+function retryAction() {
+  return { id: 'retry', label: '重试', icon: 'reload', primary: true }
 }
 
 /**
@@ -779,6 +781,17 @@ function emptyBlock(title, description) {
 function listBlock(rows, empty) {
   if (rows.length === 0) return emptyBlock(empty.title, empty.description)
   return { type: 'list', rows }
+}
+
+/**
+ * 搜索结果为空：给一个回搜索页的按钮。
+ * @returns {import('../index').PageBlock}
+ */
+function noResultsBlock() {
+  return emptyBlock('没找到相关记忆', '换个关键词或范围试试', {
+    icon: 'search',
+    actions: [{ id: 'search', label: '重新搜索', icon: 'search', primary: true, open: { view: 'search' } }],
+  })
 }
 
 /**
@@ -1075,7 +1088,21 @@ async function treeData(params) {
   if (fromParams === null && typeof params.node === 'string') {
     return {
       scope: treeScope('viking://'),
-      blocks: [tabBlock('tree'), emptyBlock('这个目录记录已过期', '请重新打开记忆树')],
+      blocks: [
+        tabBlock('tree'),
+        emptyBlock('这个目录记录已过期', '短 id 已清理，请重新打开记忆树根目录', {
+          icon: 'folder',
+          actions: [
+            {
+              id: 'tree-root',
+              label: '回到记忆树根目录',
+              icon: 'folder',
+              primary: true,
+              open: { view: 'tree' },
+            },
+          ],
+        }),
+      ],
     }
   }
   const uri = fromParams ?? (await treeRootSetting())
@@ -1101,7 +1128,21 @@ async function treeData(params) {
   } catch (error) {
     return {
       scope: treeScope(uri),
-      blocks: [tabBlock('tree'), emptyBlock('查不到目录', errorMessage(error))],
+      blocks: [
+        tabBlock('tree'),
+        emptyBlock('查不到目录', errorMessage(error), {
+          icon: 'alert',
+          actions: [
+            retryAction(),
+            {
+              id: 'tree-root',
+              label: '回到记忆树根目录',
+              icon: 'folder',
+              open: { view: 'tree' },
+            },
+          ],
+        }),
+      ],
     }
   }
 }
@@ -1591,7 +1632,10 @@ async function activityData(context) {
     return {
       blocks: [
         tabBlock('activity'),
-        emptyBlock('请在会话侧边栏里打开', '这个视图按当前会话显示 OpenViking 记忆的查、读、增、改、删'),
+        emptyBlock('请在会话侧边栏里打开', '这个视图按当前会话显示 OpenViking 记忆的查、读、增、改、删', {
+          icon: 'info',
+          actions: [{ id: 'search', label: '去搜索记忆', icon: 'search', primary: true, open: { view: 'search' } }],
+        }),
       ],
     }
   }
@@ -1603,7 +1647,13 @@ async function activityData(context) {
     await kettu.call('storage.delete', ACTIVITY_KEY)
     return {
       scope: ['本会话'],
-      blocks: [tabBlock('activity'), emptyBlock('查不到本会话的活动', errorMessage(error))],
+      blocks: [
+        tabBlock('activity'),
+        emptyBlock('查不到本会话的活动', errorMessage(error), {
+          icon: 'alert',
+          actions: [retryAction()],
+        }),
+      ],
     }
   }
   const toolItems = toolActivityOf(turns)
@@ -1625,8 +1675,11 @@ async function activityData(context) {
       blocks: [
         tabBlock('activity'),
         ovError !== null
-          ? emptyBlock('查不到 OpenViking 活动', ovError)
-          : emptyBlock('这个会话里还没有 OpenViking 活动', '让 agent 查或记记忆后，这里会出现'),
+          ? emptyBlock('查不到 OpenViking 活动', ovError, { icon: 'alert', actions: [retryAction()] })
+          : emptyBlock('这个会话里还没有 OpenViking 活动', '让 agent 查或记记忆后，这里会出现', {
+              icon: 'clock',
+              actions: [{ id: 'search', label: '去搜索记忆', icon: 'search', open: { view: 'search' } }],
+            }),
       ],
     }
   }
@@ -1637,12 +1690,28 @@ async function activityData(context) {
   /** @type {Record<ActivityKind, number>} */
   const counts = { read: 0, query: 0, add: 0, edit: 0, del: 0 }
   for (const item of all) counts[item.kind] += 1
-  const summary = (/** @type {ActivityKind} */ kind) => `${ACTIVITY_LABELS[kind]} ${counts[kind]}`
   /** @type {ActivityKind[]} */
   const order = ['query', 'read', 'add', 'edit', 'del']
+  const badges = order
+    .filter((kind) => counts[kind] > 0)
+    .map((kind) => ({
+      text: `${ACTIVITY_LABELS[kind]} ${counts[kind]}`,
+      tone: ACTIVITY_TONES[kind],
+    }))
   return {
-    scope: ['本会话', order.map(summary).join(' / ')],
-    blocks: [tabBlock('activity'), listBlock(all.map((item) => activityRowOf(item, sessionId)), { title: '这个会话里还没有 OpenViking 活动' })],
+    scope: ['本会话'],
+    blocks: [
+      tabBlock('activity'),
+      {
+        type: 'heading',
+        level: 2,
+        icon: 'clock',
+        text: '本会话活动',
+        description: `共 ${all.length} 条`,
+        badges,
+      },
+      listBlock(all.map((item) => activityRowOf(item, sessionId)), { title: '这个会话里还没有 OpenViking 活动' }),
+    ],
   }
 }
 
@@ -1892,7 +1961,13 @@ async function resultsData(params) {
   const q = normalizeQuery(typeof rawQ === 'string' ? rawQ : '')
   if (q === '') {
     return {
-      blocks: [tabBlock('search'), emptyBlock('先输入关键词', '在搜索表单里填关键词再提交')],
+      blocks: [
+        tabBlock('search'),
+        emptyBlock('先输入关键词', '在搜索表单里填关键词再提交', {
+          icon: 'search',
+          actions: [{ id: 'search', label: '去搜索', icon: 'search', primary: true, open: { view: 'search' } }],
+        }),
+      ],
     }
   }
   const scope = normalizeScope(params.scope)
@@ -1904,17 +1979,23 @@ async function resultsData(params) {
       scope: [`搜索「${truncate(q, 30)}」`, SCOPE_LABELS[scope]],
       blocks: [
         tabBlock('search'),
-        listBlock(saved.map(rowOf), { title: '没找到相关记忆', description: '换个关键词或范围试试' }),
+        saved.length === 0 ? noResultsBlock() : listBlock(saved.map(rowOf), { title: '没找到相关记忆' }),
       ],
     }
   } catch (error) {
     if (errorStatus(error) === 400) {
       return {
-        blocks: [tabBlock('search'), emptyBlock('没找到相关记忆', '换个关键词或范围试试')],
+        blocks: [tabBlock('search'), noResultsBlock()],
       }
     }
     return {
-      blocks: [tabBlock('search'), emptyBlock('查不到结果', errorMessage(error))],
+      blocks: [
+        tabBlock('search'),
+        emptyBlock('查不到结果', errorMessage(error), {
+          icon: 'alert',
+          actions: [retryAction()],
+        }),
+      ],
     }
   }
 }
@@ -1986,21 +2067,27 @@ async function memoryData(params) {
 }
 
 /**
- * 记忆总览页：顶部切换按钮 + 层级列表。
+ * 记忆总览页：顶部切换按钮 + 指标卡 + 原生图表。
  * @returns {Promise<import('../index').PageViewData>}
  */
 async function overviewData() {
   try {
-    const stats = overviewRows(await request(STATS_PATH, { timeoutMs: TIMEOUT_STATS }))
+    const stats = overviewBlocks(await request(STATS_PATH, { timeoutMs: TIMEOUT_STATS }))
     await reportStatus(`记忆 ${stats.total} 条`)
     return {
       scope: ['记忆总览'],
-      blocks: [tabBlock('overview'), listBlock(stats.rows, { title: '没有总览数据' })],
+      blocks: [tabBlock('overview'), ...stats.blocks],
     }
   } catch (error) {
     return {
       scope: ['记忆总览'],
-      blocks: [tabBlock('overview'), emptyBlock('查不到总览', errorMessage(error))],
+      blocks: [
+        tabBlock('overview'),
+        emptyBlock('查不到总览', errorMessage(error), {
+          icon: 'alert',
+          actions: [retryAction()],
+        }),
+      ],
     }
   }
 }
@@ -2055,7 +2142,11 @@ kettu.on('view.data', async ({ view, params, context }) => {
   return undefined
 })
 
-kettu.on('view.action', async ({ action, values }) => {
+kettu.on('view.action', async ({ view, params, action, values }) => {
+  if (action === 'retry') {
+    await kettu.call('views.refresh', { view, params })
+    return undefined
+  }
   /** @type {import('../index').ViewActionResult} */
   let out
   if (action === 'overview') out = { open: { view: 'overview' } }
@@ -2128,8 +2219,8 @@ exports.__internals = {
   mentionSubtitleOf,
   displayPath,
   skillNameOf,
-  overviewRows,
-  shareBar,
+  overviewBlocks,
+  shareText,
   treeRow,
   treeScope,
   treeParams,

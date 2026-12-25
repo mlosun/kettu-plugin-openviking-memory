@@ -39,6 +39,7 @@ function loadPlugin({ key = 'ov_key_test', url = 'http://127.0.0.1:1933', treeRo
         state.status.push(args[0])
         return null
       }
+      if (name === 'views.refresh') return null
       if (name === 'random.bytes') return 'abcd1234'
       throw new Error(`unexpected call ${name}`)
     },
@@ -65,6 +66,14 @@ const blockOf = (view, type) => (view.blocks ?? []).find((b) => b.type === type)
 const rowsOf = (view) => blockOf(view, 'list')?.rows ?? []
 const emptyOf = (view) => blockOf(view, 'empty')
 const tabsOf = (view) => (view.blocks ?? [])[0]?.actions ?? []
+const RETRY_ACTION = { id: 'retry', label: '重试', icon: 'reload', primary: true }
+const NO_RESULTS = {
+  type: 'empty',
+  title: '没找到相关记忆',
+  description: '换个关键词或范围试试',
+  icon: 'search',
+  actions: [{ id: 'search', label: '重新搜索', icon: 'search', primary: true, open: { view: 'search' } }],
+}
 
 const FIND = {
   memories: [
@@ -207,46 +216,68 @@ test('rowOf：行内容、徽标、图标、点行进详情', () => {
   assert.deepEqual(skillRow.badges, [{ text: '技能', tone: 'neutral' }])
 })
 
-test('overviewRows：总览层级行（顶层 / 分组 / 树形缩进子项 + 计数徽标 + 行末条形图）', () => {
+test('overviewBlocks：指标卡 + 分类环形图 + 冷热条形图', () => {
   const { plugin } = loadPlugin()
-  const { total, rows } = plugin.__internals.overviewRows(STATS)
+  const { total, blocks } = plugin.__internals.overviewBlocks(STATS)
   assert.equal(total, 7173)
   assert.deepEqual(
-    rows.map((r) => [
-      r.title,
-      r.end ?? '',
-      (r.badges ?? []).map((b) => b.text).join(','),
-      r.icon ?? '',
+    blocks.map((b) => b.type),
+    ['stats', 'chart', 'chart'],
+  )
+  assert.deepEqual(
+    blocks[0].items.map((item) => [
+      item.label,
+      item.value,
+      item.unit ?? '',
+      item.icon,
+      item.note ?? '',
+      item.progress ? Math.round((item.progress.done / item.progress.total) * 100) : null,
     ]),
     [
-      ['记忆总数', '7173', '', 'database'],
-      ['分类分布', '', '', 'tag'],
-      ['　　├ 事件', '██████░░░░  59%', '4262', ''],
-      ['　　├ 案例', '██░░░░░░░░  21%', '1489', ''],
-      ['　　├ 实体', '█░░░░░░░░░  12%', '831', ''],
-      ['　　├ 偏好', '█░░░░░░░░░   8%', '588', ''],
-      ['　　└ 模式', '█░░░░░░░░░  <1%', '3', ''],
-      ['冷热分布', '', '', 'chart'],
-      ['　　├ 冷', '████████░░  82%', '5869', ''],
-      ['　　├ 温', '██░░░░░░░░  18%', '1304', ''],
-      ['　　└ 热', '░░░░░░░░░░   0%', '0', ''],
-      ['长期未访问', '', '', 'clock'],
-      ['　　├ 超过 7 天', '█████████░  90%', '6486', ''],
-      ['　　└ 超过 30 天', '██████░░░░  62%', '4477', ''],
-      ['最老记忆', '99.8 天前', '', 'calendar'],
+      ['记忆总数', 7173, '', 'database', '', null],
+      ['最老记忆', 99.8, '天前', 'calendar', '', null],
+      ['7 天未访问', 6486, '', 'clock', '占全部 90%', 90],
+      ['30 天未访问', 4477, '', 'clock', '占全部 62%', 62],
     ],
   )
-  assert.deepEqual(rows[2].badges, [{ text: '4262', tone: 'neutral' }])
-  assert.equal(rows[2].subtitle, undefined)
+  assert.deepEqual(blocks[1], {
+    type: 'chart',
+    chart: 'donut',
+    title: '分类分布',
+    labels: ['事件', '案例', '实体', '偏好', '模式'],
+    series: [{ name: '记忆总数', values: [4262, 1489, 831, 588, 3] }],
+  })
+  assert.deepEqual(blocks[2], {
+    type: 'chart',
+    chart: 'bar',
+    size: 'small',
+    title: '冷热分布',
+    labels: ['冷', '温', '热'],
+    series: [{ name: '条数', values: [5869, 1304, 0] }],
+  })
 })
 
-test('shareBar：0 与极小的占比', () => {
+test('overviewBlocks：分组为空时不塞空图，总数 0 不画进度条', () => {
   const { plugin } = loadPlugin()
-  const { shareBar } = plugin.__internals
-  assert.deepEqual(shareBar(0, 100), { bar: '░░░░░░░░░░', text: '0%' })
-  assert.deepEqual(shareBar(1, 1000), { bar: '█░░░░░░░░░', text: '<1%' })
-  assert.deepEqual(shareBar(5, 0), { bar: '░░░░░░░░░░', text: '0%' })
-  assert.deepEqual(shareBar(100, 100), { bar: '██████████', text: '100%' })
+  const { total, blocks } = plugin.__internals.overviewBlocks({
+    total_memories: 0,
+    by_category: { events: 0 },
+    hotness_distribution: { cold: 0, warm: 0, hot: 0 },
+    staleness: {},
+  })
+  assert.equal(total, 0)
+  assert.deepEqual(blocks, [
+    { type: 'stats', items: [{ label: '记忆总数', value: 0, icon: 'database' }] },
+  ])
+})
+
+test('shareText：0、极小占比与总和为 0', () => {
+  const { plugin } = loadPlugin()
+  const { shareText } = plugin.__internals
+  assert.equal(shareText(0, 100), '0%')
+  assert.equal(shareText(1, 1000), '<1%')
+  assert.equal(shareText(5, 0), '0%')
+  assert.equal(shareText(100, 100), '100%')
 })
 
 test('parseFind：跳过内部 .abstract/.overview（技能除外），记忆标题用一级标题或文件名', () => {
@@ -400,8 +431,8 @@ test('view.data：search 页顶部是 活动 / 搜索 / 总览 / 记忆树 切�
   assert.equal(await emit('view.data', { view: 'nope', params: {}, locale: 'zh-CN' }), undefined)
 })
 
-test('view.action：search 打开结果、空关键词报错、overview 与 tree 打开对应视图', async () => {
-  const { emit } = loadPlugin()
+test('view.action：search 打开结果、空关键词报错、overview / tree 打开视图、retry 刷新当前页', async () => {
+  const { calls, emit } = loadPlugin()
   assert.deepEqual(
     await emit('view.action', {
       view: 'search',
@@ -454,6 +485,19 @@ test('view.action：search 打开结果、空关键词报错、overview 与 tree
     await emit('view.action', { view: 'search', action: 'nope', params: {}, locale: 'zh-CN' }),
     { error: '没有这个动作 nope' },
   )
+  assert.equal(
+    await emit('view.action', {
+      view: 'overview',
+      action: 'retry',
+      params: {},
+      locale: 'zh-CN',
+    }),
+    undefined,
+  )
+  assert.deepEqual(calls.find(([n]) => n === 'views.refresh'), [
+    'views.refresh',
+    { view: 'overview', params: {} },
+  ])
 })
 
 // ---------- 搜索结果 ----------
@@ -491,7 +535,13 @@ test('view.data results：范围决定 context_type，空关键词不联网', as
     locale: 'zh-CN',
   })
   assert.deepEqual(rowsOf(empty), [])
-  assert.equal(emptyOf(empty).title, '先输入关键词')
+  assert.deepEqual(emptyOf(empty), {
+    type: 'empty',
+    title: '先输入关键词',
+    description: '在搜索表单里填关键词再提交',
+    icon: 'search',
+    actions: [{ id: 'search', label: '去搜索', icon: 'search', primary: true, open: { view: 'search' } }],
+  })
   assert.equal(calls.filter(([n]) => n === 'network.fetch').length, 0)
 
   const memory = await emit('view.data', {
@@ -512,7 +562,7 @@ test('view.data results：没结果给空状态；出错给错误文案', async 
     locale: 'zh-CN',
   })
   assert.deepEqual(rowsOf(empty), [])
-  assert.deepEqual(emptyOf(empty), { type: 'empty', title: '没找到相关记忆', description: '换个关键词或范围试试' })
+  assert.deepEqual(emptyOf(empty), NO_RESULTS)
 
   const cases = [
     [{ status: 401, headers: {}, body: '{"error":"ov_key_test"}' }, 'ov_key_test', 'OpenViking key 不对或没权限，请到插件设置里改'],
@@ -536,8 +586,13 @@ test('view.data results：没结果给空状态；出错给错误文案', async 
       locale: 'zh-CN',
     })
     assert.deepEqual(rowsOf(out), [])
-    assert.equal(emptyOf(out).title, '查不到结果')
-    assert.equal(emptyOf(out).description, message)
+    assert.deepEqual(emptyOf(out), {
+      type: 'empty',
+      title: '查不到结果',
+      description: message,
+      icon: 'alert',
+      actions: [RETRY_ACTION],
+    })
     assert.equal(emptyOf(out).description.includes('ov_key_test'), false)
     assert.equal(JSON.stringify([...state.storage]).includes('ov_key_test'), false)
   }
@@ -551,7 +606,7 @@ test('view.data results：OV 报 400 当作没结果', async () => {
     locale: 'zh-CN',
   })
   assert.deepEqual(rowsOf(out), [])
-  assert.deepEqual(emptyOf(out), { type: 'empty', title: '没找到相关记忆', description: '换个关键词或范围试试' })
+  assert.deepEqual(emptyOf(out), NO_RESULTS)
 })
 
 test('view.data results：断网、地址配错、自定义地址去尾斜杠', async () => {
@@ -736,7 +791,16 @@ test('view.data tree：从 viking:// 根列目录、目录再进、文件进详�
   const failed = loadPlugin({ fetch: () => ({ status: 401, headers: {}, body: '' }) })
   const denied = await failed.emit('view.data', { view: 'tree', params: {}, locale: 'zh-CN' })
   assert.deepEqual(rowsOf(denied), [])
-  assert.equal(emptyOf(denied).description, 'OpenViking key 不对或没权限，请到插件设置里改')
+  assert.deepEqual(emptyOf(denied), {
+    type: 'empty',
+    title: '查不到目录',
+    description: 'OpenViking key 不对或没权限，请到插件设置里改',
+    icon: 'alert',
+    actions: [
+      RETRY_ACTION,
+      { id: 'tree-root', label: '回到记忆树根目录', icon: 'folder', open: { view: 'tree' } },
+    ],
+  })
 })
 
 test('view.data tree：超长 uri（>200 字）改存短 id，memory 视图也能按 node 打开', async () => {
@@ -826,17 +890,21 @@ test('view.data memory：整篇超过 256 KB 时退回只读前 400 行并注明
   assert.equal(view.title, 'kettu')
 })
 
-test('view.data overview：层级列表 + 行末条形图，设 status 行（同文案不重复）', async () => {
+test('view.data overview：指标卡 + 图表，设 status 行（同文案不重复）', async () => {
   const { state, emit } = loadPlugin({ fetch: () => ok(STATS) })
   const view = await emit('view.data', { view: 'overview', params: {}, locale: 'zh-CN' })
   assert.deepEqual(view.scope, ['记忆总览'])
-  assert.equal(rowsOf(view).length, 15)
-  assert.equal(rowsOf(view)[0].title, '记忆总数')
-  assert.equal(rowsOf(view)[0].end, '7173')
-  assert.equal(rowsOf(view)[1].title, '分类分布')
-  assert.equal(rowsOf(view)[2].title, '　　├ 事件')
-  assert.equal(rowsOf(view)[2].end, '██████░░░░  59%')
-  assert.deepEqual(rowsOf(view)[2].badges, [{ text: '4262', tone: 'neutral' }])
+  assert.deepEqual(
+    view.blocks.map((b) => b.type),
+    ['buttons', 'stats', 'chart', 'chart'],
+  )
+  const metrics = (view.blocks ?? []).find((b) => b.type === 'stats')
+  assert.equal(metrics.items.length, 4)
+  assert.equal(metrics.items[0].label, '记忆总数')
+  assert.equal(metrics.items[0].value, 7173)
+  const charts = (view.blocks ?? []).filter((b) => b.type === 'chart')
+  assert.equal(charts[0].chart, 'donut')
+  assert.equal(charts[1].chart, 'bar')
   assert.equal(view.body, undefined)
   assert.equal(view.fields, undefined)
   assert.deepEqual(state.status, ['记忆 7173 条'])
@@ -852,6 +920,8 @@ test('view.data overview：接口出错给空状态和文案', async () => {
     type: 'empty',
     title: '查不到总览',
     description: 'OpenViking key 不对或没权限，请到插件设置里改',
+    icon: 'alert',
+    actions: [RETRY_ACTION],
   })
 })
 
@@ -1142,7 +1212,11 @@ test('view.data：失效的 node 短 id 给明确提示（树 / 详情）', asyn
   assert.deepEqual(emptyOf(tree), {
     type: 'empty',
     title: '这个目录记录已过期',
-    description: '请重新打开记忆树',
+    description: '短 id 已清理，请重新打开记忆树根目录',
+    icon: 'folder',
+    actions: [
+      { id: 'tree-root', label: '回到记忆树根目录', icon: 'folder', primary: true, open: { view: 'tree' } },
+    ],
   })
   assert.equal(calls.filter(([n]) => n === 'network.fetch').length, 0)
   await assert.rejects(
@@ -1381,7 +1455,33 @@ test('activity：没在会话侧边栏里打开时给提示，不报错', async 
   const { emit } = loadPlugin()
   const view = await emit('view.data', { view: 'activity', params: {}, locale: 'zh-CN' })
   assert.deepEqual(rowsOf(view), [])
-  assert.equal(emptyOf(view).title, '请在会话侧边栏里打开')
+  assert.deepEqual(emptyOf(view), {
+    type: 'empty',
+    title: '请在会话侧边栏里打开',
+    description: '这个视图按当前会话显示 OpenViking 记忆的查、读、增、改、删',
+    icon: 'info',
+    actions: [{ id: 'search', label: '去搜索记忆', icon: 'search', primary: true, open: { view: 'search' } }],
+  })
+})
+
+test('activity：本会话没有活动时给空状态和去搜索按钮', async () => {
+  const { emit } = loadPlugin({ turns: [], fetch: () => ok([]) })
+  const view = await emit('view.data', {
+    view: 'activity',
+    params: {},
+    locale: 'zh-CN',
+    context: { session: ACTIVITY_SESSION },
+  })
+  assert.deepEqual(view.scope, ['本会话'])
+  assert.deepEqual(rowsOf(view), [])
+  assert.deepEqual(blockOf(view, 'heading'), undefined)
+  assert.deepEqual(emptyOf(view), {
+    type: 'empty',
+    title: '这个会话里还没有 OpenViking 活动',
+    description: '让 agent 查或记记忆后，这里会出现',
+    icon: 'clock',
+    actions: [{ id: 'search', label: '去搜索记忆', icon: 'search', open: { view: 'search' } }],
+  })
 })
 
 test('activity：合并本会话工具调用与会话提交后自动抽取的变更', async () => {
@@ -1392,7 +1492,22 @@ test('activity：合并本会话工具调用与会话提交后自动抽取的变
     locale: 'zh-CN',
     context: { session: ACTIVITY_SESSION },
   })
-  assert.deepEqual(view.scope, ['本会话', '查询 1 / 读取 1 / 新增 1 / 修改 2 / 删除 1'])
+  assert.deepEqual(view.scope, ['本会话'])
+  const heading = blockOf(view, 'heading')
+  assert.deepEqual(heading, {
+    type: 'heading',
+    level: 2,
+    icon: 'clock',
+    text: '本会话活动',
+    description: '共 6 条',
+    badges: [
+      { text: '查询 1', tone: 'info' },
+      { text: '读取 1', tone: 'info' },
+      { text: '新增 1', tone: 'success' },
+      { text: '修改 2', tone: 'warning' },
+      { text: '删除 1', tone: 'danger' },
+    ],
+  })
   assert.deepEqual(rowsOf(view).map((r) => r.badges[0].text), ['新增', '修改', '删除', '修改', '读取', '查询'])
   assert.deepEqual(rowsOf(view).map((r) => r.id), ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'])
   assert.equal(rowsOf(view)[0].subtitle, '会话提交后自动抽取 · 经验')
@@ -1593,7 +1708,12 @@ test('activity：OV 侧出错时仍显示工具调用层，不整页报错', asy
     locale: 'zh-CN',
     context: { session: ACTIVITY_SESSION },
   })
-  assert.deepEqual(view.scope, ['本会话', '查询 1 / 读取 1 / 新增 0 / 修改 1 / 删除 0'])
+  assert.deepEqual(view.scope, ['本会话'])
+  assert.deepEqual(blockOf(view, 'heading').badges, [
+    { text: '查询 1', tone: 'info' },
+    { text: '读取 1', tone: 'info' },
+    { text: '修改 1', tone: 'warning' },
+  ])
   assert.deepEqual(rowsOf(view).map((r) => r.badges[0].text), ['修改', '读取', '查询'])
 })
 

@@ -36,22 +36,27 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
    记忆与资源的 `.abstract.md` / `.overview.md` 目录摘要跳过（技能保留）；标题：记忆取 `abstract` 一级标题、
    跳过 Summary 这类通用标题，否则文件名（去 `.md`）；资源/技能取摘要首行；副标题（摘要余下部分，最长 200 字）、
    徽标（记忆 / 资源 / 技能 + `memory_type` 中文类别如「实体」「偏好」「事件」「案例」）、
-   行末 = 相似度（`0.77`）；点一行进详情。没结果 → 空状态「没找到相关记忆」；出错 → 空状态 + 下面那句错误文案
+   行末 = 相似度（`0.77`）；点一行进详情。没结果 → 空状态「没找到相关记忆」（`search` 图标 +「重新搜索」按钮，`open: search`）；
+   空关键词 → 空状态「先输入关键词」+「去搜索」；出错 → 空状态「查不到结果」+ 下面那句错误文案 +「重试」按钮（`view.action: retry`）
 3. **记忆详情**（`memory`，detail）：`/content/read` 的 Markdown 全文放 `body`（截断到 2 万字），
    `fields` 列 URI（等宽）、类型、类别、相似度、tags；Kettu 自带返回箭头
-4. **记忆总览**（`overview`，page）：`/stats/memories` → 单行层级列表 + 十格条形图：
-   顶层「记忆总数」（图标 + 行末数字）；分组行「分类分布」「冷热分布」「长期未访问」（带图标、无数字）；
-   子项**单行**：`\u3000\u3000├ 事件`（最后一项 `└`），计数放徽标（`tone: 'neutral'`），行末右对齐条形图 + 百分比
-   （`██████░░░░  59%`，十格 + 空格 + 百分比补到 4 位）；分类按数量降序；顶层叶子「最老记忆」（行末 `x 天前`）。
-   没有悬停说明、没有解释段落；Kettu 插件视图没有图表组件（详情正文的 mermaid/svg 会渲染成图片、不能悬停），
-   百分比相对各自分组总数（分类/未访问 → 记忆总数，冷热 → 三者之和）。
-   热度分 = 访问次数（log 过 sigmoid）× 时间衰减（半衰期 7 天），<0.2 冷、>0.6 热；长期未访问按 `updated_at` 超过 7/30 天算；最老按 `created_at`
+4. **记忆总览**（`overview`，page）：`/stats/memories` → `stats` 指标卡 + `chart` 原生图表：
+    - 指标卡（窄栏自动 2×2）：`记忆总数`（`database`，值 7173）、`最老记忆`（`calendar`，`value: 99.8, unit: '天前'`）、
+      `7 天未访问` / `30 天未访问`（`clock`，值 + `note: '占全部 N%'` + `progress`，记忆总数 0 时不带 progress）；
+      没有 `staleness` 字段时只留能拿到的指标卡
+    - `分类分布`（`chart: 'donut'`）：labels 为分类中文名（未知分类用原始 key），按数量降序，忽略 0 条分类，
+      `series: [{ name: '记忆总数', values: [...] }]`；超过 6 类时 Kettu 原生 donut 保留前 5 名、其余合并为「其他」，图例显示条数与占比
+    - `冷热分布`（`chart: 'bar'`、`size: 'small'`）：labels `冷` / `温` / `热`，值为条数（保留 0 值柱位）
+    - 没有正数分类 / 热度和为 0 时省略对应图表，不塞空图；没有悬停说明、没有解释段落；
+      指标卡百分比文字按四舍五入（`shareText`：0 为 `0%`，0 < x < 1% 为 `<1%`，total 为 0 时 `0%`）
+    - 请求失败 → 空状态「查不到总览」+ 错误文案 + `alert` 图标 +「重试」按钮（`view.action: retry` 调 `views.refresh`）
 5. **记忆树**（`tree`，page）：`GET /api/v1/fs/ls?uri=…&limit=200` 从设置 `treeRoot` 选的那层开始
    （`treeRoot` 三档：`viking://` 整个 / `viking://~/` 个人区 / `viking://~/memories` 我的记忆（默认），`treeRootSetting` 校验非法值退回默认）逐层浏览（不分页）：
    目录行 → `tree`；文件行 → `memory`；`scope` 显示 `viking://` + 路径最后 3 段；文件行末显示大小（B/KB/MB）；
    没有可点的面包屑（Kettu 顶栏 scope 不可点，也不画祖先行），回上层用 Kettu 自带返回箭头。
    uri 超过 200 字参数上限时改为短 id `node`：`tree:<hex>` 存 storage（保留最近 100 条，`pruneTreeRefs`），
-   `tree` 与 `memory` 的 `view.data` 都支持 `params.node` 解析（`uriFromParams`）；失效的 node 给「记录已过期，请重新打开记忆树」
+   `tree` 与 `memory` 的 `view.data` 都支持 `params.node` 解析（`uriFromParams`）；失效的 node 给空状态「这个目录记录已过期」（`folder` 图标 +「回到记忆树根目录」`open: tree` 按钮）；
+   读取失败给空状态「查不到目录」+ 错误文案 +「重试」与「回到记忆树根目录」两个按钮；空目录保持普通空状态（不加按钮）
 6. **详情**（`memory`，detail）：支持搜索结果短 id（`params.id`）与记忆树 uri（`params.uri`）；记忆树条目标题取正文
    一级标题（`# …`），没有就用文件名（去 `.md`）；读全文后把开头
    YAML frontmatter 拆出来压平成字段（嵌套用点号，如 `generated_by.component`；最多 20 项），正文只留 Markdown；
@@ -87,7 +92,7 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
   - 响应超过 Kettu 的 256 KB 上限 → 读全文时自动退回 `&limit=400` 行重试并注明；仍失败才报 `这条内容超过 256 KB 的读取上限，读不了`
   - 空搜索词 → `先输入关键词`
   - 短 id 查不到 → `这条结果已过期，请重新搜索` / `这条记忆已过期，请重新 @ 搜索`
-  - 记忆树的 node 失效 → `这个目录记录已过期，请重新打开记忆树`（目录）/ `这个文件的记录已过期，请重新打开记忆树`（详情）
+  - 记忆树的 node 失效 → `这个目录记录已过期，短 id 已清理，请重新打开记忆树根目录`（目录）/ `这个文件的记录已过期，请重新打开记忆树`（详情）
   - 二进制文件 → `这个文件不是文本，读不了`
 - `network.fetch` 超时：搜索 8 秒、`@` 搜索 2.5 秒、`@` 取正文 4.5 秒、读正文 8 秒、总览 8 秒、活动 8 秒、快照接口 8 秒；活动匹配 + 快照阶段总预算 18 秒（避免超过 Kettu `view.data` 30 秒上限）
 - 列表只读，没有任何写操作；不做 `memoryBackend`、不做自动召回/捕获
@@ -117,6 +122,24 @@ OpenViking 官方没给 Kettu 做集成，但 Kettu 里每天都会遇到「这�
 
 - 新视图 `activity`（`page`，`pane: true`，标题沿用「OpenViking 记忆」，侧边面板唯一入口）与 `activity-detail`（detail）；`search` / `results` / `tree` / `overview` 都改成 `page` 视图，顶部第一个块是 `tabBlock` 切换按钮（当前页 `primary`）；权限增 `sessions.summary`（取 `view.data` 的 `context.session`，知道当前侧边栏是哪个会话）与 `sessions.content`（`sessions.read({ tools: true })` 读工具调用）；`kettu` 最低版本 0.1.98。
 - 两层来源：① 工具调用层（`sessions.read` 最多 5 页 × 20 轮，筛 `openviking_*`：read → 读取；search/grep/glob/list/tree → 查询；edit/write(非 create) → 修改；write(create)/remember → 新增；forget/forget_memory → 删除；失败/取消跳过；health 等不认）；② 会话提交后自动抽取（探针=本会话用户发言片段最多 4 条，一条用户文字都没有时才退回工具入参片段；在 `mod_time` 不早于会话创建前 5 分钟、按与 `updatedAt` 接近程度排序的 ≤12 个候选里用 `POST /api/v1/sessions/history` 搜到 OV 会话，匹配存 `activity:match`，匹配与快照总预算 18 秒 → `/api/v1/snapshot/log`（每页 100 条 × 最多 5 页 = 500 条，翻到早于会话创建前 1 小时就停）筛带 `sessions/<ov会话 id>` 的提交（≤20 个）→ `/api/v1/snapshot/diff-paths` 得 added/modified/deleted）。
-- 行：按时间倒序不分组，活动徽标在 `badges` 首位、不配 `icon`；副标题写来源；行末自动抽取给 HH:MM，工具调用给「第 N 轮」；`scope` = `本会话` + 一行完整的五类计数（`查询 n / 读取 n / 新增 n / 修改 n / 删除 n`）。
+- 行：按时间倒序不分组，活动徽标在 `badges` 首位、不配 `icon`；副标题写来源；行末自动抽取给 HH:MM，工具调用给「第 N 轮」；
+  列表上方一行 `heading`（level 2，`clock` 图标，`本会话活动`，`description: 共 N 条`，`badges` 只放数量 > 0 的类型，颜色与行内徽标一致：查询/读取 `info`、新增 `success`、修改 `warning`、删除 `danger`）；`scope` 只留 `本会话`。
 - 详情：条目存 `storage` 的 `activity:current`（带 `sessionId`；当前侧边栏 `context.session.id`、`params.s`、存下的 `sessionId` 任一不一致就抛过期；活动结果为空/出错时删掉该键）；读取给 `/api/v1/content/read` 全文（拆 frontmatter、2 万字上限）；查询给命中 URI 清单；工具修改给新旧对比；自动抽取给 `/api/v1/snapshot/diff` 的 `diff_text`（截 1.2 万字）；删除给被删 URI；过期 / 切会话 →「这条活动记录已过期，请重新打开本会话活动」。
-- 没在会话侧边栏里打开（无 `context.session`）→「请在会话侧边栏里打开」；OV 侧失败不拖垮工具调用层，两层都空才显示错误。
+- 没在会话侧边栏里打开（无 `context.session`）→ 空状态「请在会话侧边栏里打开」（`info` 图标 +「去搜索记忆」`open: search`）；会话读取失败 →「查不到本会话的活动」+「重试」；OV 侧失败不拖垮工具调用层，两层都空才显示错误空状态「查不到 OpenViking 活动」+「重试」；暂无活动 →「这个会话里还没有 OpenViking 活动」+「去搜索记忆」。
+
+## 空状态与重试（2026-12-25 增）
+
+- `emptyBlock(title, description, options?)` 增加 `icon` 与 `actions`（Kettu `empty` 块原生支持），没有 options 时输出仍是 `{ type: 'empty', title, description? }`。
+- `view.action` 新增 `retry`：收到后 `kettu.call('views.refresh', { view, params })` 重读当前页（不返回 `open`，不换页）；`open` 类按钮直接由 `ViewAction.open` 跳转，不需要脚本分支。
+- 空状态动作表：
+
+| 页面 / 场景 | 图标 | 按钮（`open` 或 `retry`） |
+| --- | --- | --- |
+| 活动 · 未在会话侧边栏打开 / 暂无活动 | `info` / `clock` | 去搜索记忆（`open: search`） |
+| 活动 · 会话读取失败 / OV 失败 | `alert` | 重试（`retry`） |
+| 记忆树 · 短 id 过期 | `folder` | 回到记忆树根目录（`open: tree`，无参数） |
+| 记忆树 · 读取失败 | `alert` | 重试（`retry`）+ 回到记忆树根目录（`open: tree`） |
+| 搜索结果 · 无结果 / 400 | `search` | 重新搜索（`open: search`） |
+| 搜索结果 · 缺关键词 | `search` | 去搜索（`open: search`） |
+| 搜索结果 / 总览 · 请求失败 | `alert` | 重试（`retry`） |
+| 目录为空 | 无 | 无（保持普通空状态） |
