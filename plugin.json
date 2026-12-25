@@ -2,8 +2,8 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "openviking-memory",
   "displayName": "OpenViking 记忆",
-  "version": "0.2.0",
-  "description": "非官方插件：在 Kettu 里搜索、浏览、读取 OpenViking 记忆，查看当前会话对记忆的查/读/增/改/删（活动页），并可在输入框 @ 提及把记忆交给 agent。",
+  "version": "0.3.0",
+  "description": "非官方插件：在 Kettu 里搜索、浏览、读取 OpenViking 记忆，查看当前会话活动与记忆总览图表，并可在输入框 @ 提及把记忆交给 agent。",
   "license": "MIT",
   "extensions": {
     "sh.kettu": {
@@ -13,8 +13,8 @@
         "en": "OpenViking Memory"
       },
       "description": {
-        "zh-CN": "非官方插件：搜索、浏览 OpenViking 记忆与全文；侧边栏活动页查看当前会话对记忆的查/读/增/改/删；输入框 @ 提及可把一条记忆附给 agent。",
-        "en": "Unofficial plugin: search and read OpenViking memories; an Activity pane shows what this session searched, read, added, edited or deleted; mention one with @ to attach it to a message."
+        "zh-CN": "非官方插件：搜索、浏览 OpenViking 记忆与全文；总览指标卡与原生图表；侧边栏活动页查看当前会话对记忆的查/读/增/改/删；记忆树标记官方内置目录；输入框 @ 提及可把一条记忆附给 agent。",
+        "en": "Unofficial plugin: search and read OpenViking memories; an Overview of stat tiles and native charts; an Activity pane for what this session searched, read, added, edited or deleted; Memory tree marking built-in paths; mention one with @ to attach it to a message."
       },
       "kettu": ">=0.1.98",
       "script": "./sh.kettu/main.js",
